@@ -112,6 +112,30 @@ STIX Two Math. В Paper основной текст набран STIX Two Text. 
 настройки =org-pretty-math-custom-faces=. Профиль преамбулы =book=
 и одноимённый типографический профиль выбираются независимо.
 
+* Оформление Org
+
+Отдельный режим =org-pretty-math-appearance-mode= можно включить
+без математики и без типографического профиля. В демонстрации включены
+подписи блоков. Язык берётся из =#+language: ru= или задаётся через
+=org-pretty-math-block-language=. В английском варианте для теоремы
+появляется «Theorem.». Используйте блок =exmpl= для примера. Блок
+=example= в Org предназначен для дословной записи.
+
+Команда =org-pretty-math-toggle-appearance-feature= переключает один
+параметр в текущем буфере. Доступны =blocks=, =stars=, =tags= (скрыть),
+=muted-tags= (приглушить), =preamble=, =export=, =properties=, =drawers=,
+=comments= и =emphasis=. На текущей строке пакет раскрывает скрытые теги
+и служебный текст. Настройки сворачивания Org продолжают действовать.
+Для маркеров выделения используется штатный =org-hide-emphasis-markers=.
+
+Названия и стили подписей задаются в =org-pretty-math-block-labels=.
+Переменные =org-pretty-math-block-start= и =org-pretty-math-block-end=
+принимают =label=, =source= или =hide=. За отступ и линию отвечают
+=org-pretty-math-block-indent= и =org-pretty-math-block-border=.
+Если линию уже рисует org-modern, пакет не добавляет свою.
+Значение nil у =org-pretty-math-proof-end= отключает знак окончания
+доказательства.
+
 * Проверка
 
 Для пакетной проверки достаточно Emacs с Org. Тест взаимодействия
@@ -120,7 +144,7 @@ STIX Two Math. В Paper основной текст набран STIX Two Text. 
 установленного пакета.
 
 #+begin_src sh
-emacs -Q --batch -L . -L tests -l org-compat-test -l math-test -l registry-test -l typography-test -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -L tests -l org-compat-test -l math-test -l registry-test -l typography-test -l appearance-test -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l tests/bench.el
 #+end_src
 
