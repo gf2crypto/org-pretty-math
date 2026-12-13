@@ -7,6 +7,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'org-entities)
+(require 'org-pretty-math-registry)
 
 (defconst org-pretty-math--symbols
   '(("epsilon" . "ϵ") ("varepsilon" . "ε") ("phi" . "ϕ") ("varphi" . "φ")
@@ -37,10 +38,25 @@
           (when (and (nth 2 entity) (= 1 (length (nth 6 entity))))
             (nth 6 entity))))))
 
-(defun org-pretty-math--parse (body)
-  "Return a tree for BODY or nil for an unsupported expression."
+(defconst org-pretty-math--fonts
+  '("mathbb" "mathcal" "mathfrak" "mathrm" "mathbf" "mathit" "mathsf"
+    "boldsymbol" "symbfit" "symup"))
+
+(defun org-pretty-math--known-p (name)
+  (or (org-pretty-math--lookup name)
+      (org-pretty-math--symbol name)
+      (member name org-pretty-math--operators)
+      (member name org-pretty-math--fonts)
+      (member name '("operatorname" "text"))))
+
+(defvar org-pretty-math--budget nil)
+
+(defun org-pretty-math--parse (body &optional stack parameters)
+  "Return a tree for BODY or nil for an unsupported expression.
+STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
   (catch 'unsupported
-    (let ((i 0) (n (length body)) (case-fold-search nil))
+    (let ((i 0) (n (length body)) (case-fold-search nil)
+          (org-pretty-math--budget (if stack org-pretty-math--budget (list 8192))))
       (cl-labels
           ((fail () (throw 'unsupported nil))
            (peek () (and (< i n) (aref body i)))
@@ -50,20 +66,43 @@
            (argument (depth)
              (space)
              (if (eq (peek) ?{)
-                 (progn (take) (sequence-of depth t))
+                 (progn (take) (sequence-of depth ?}))
                (list (atom-at depth))))
+           (expand (name rule depth)
+             (when (or (member name stack) (>= (length stack) 12)) (fail))
+             (if (eq (car rule) 'literal)
+                 (list 'literal (cadr rule))
+               (let ((default (nth 3 rule)) args)
+                 (dotimes (index (cadr rule))
+                   (space)
+                   (push (if (and (zerop index) default)
+                             (if (eq (peek) ?\[)
+                                 (progn (take) (sequence-of (1+ depth) ?\]))
+                               (or (org-pretty-math--parse default (cons name stack))
+                                   (fail)))
+                           (argument (1+ depth)))
+                         args))
+                 (setq args (nreverse args))
+                 (if (eq (car rule) 'handler)
+                     (let ((s (ignore-errors (apply (nth 2 rule) args))))
+                       (unless (and (stringp s) (> (length s) 0)) (fail))
+                       (list 'literal s))
+                   (list 'group name
+                         (or (org-pretty-math--parse (nth 2 rule) (cons name stack) args)
+                             (fail)))))))
            (command (depth)
              (let* ((start i)
                     (name (progn (if (letter (peek))
                                      (while (letter (peek)) (take))
                                    (take))
                                  (substring body start i)))
+                    (rule (org-pretty-math--lookup name))
                     (symbol (org-pretty-math--symbol name)))
                (cond
+                (rule (expand name rule depth))
                 (symbol (list 'symbol symbol))
                 ((member name org-pretty-math--operators) (list 'operator name))
-                ((member name '("mathbb" "mathcal" "mathfrak" "mathrm" "mathbf"
-                                "mathit" "mathsf" "boldsymbol" "symbfit" "symup"))
+                ((member name org-pretty-math--fonts)
                  (list 'alphabet name (argument (1+ depth))))
                 ((member name '("operatorname" "text"))
                  (space)
@@ -76,9 +115,13 @@
                      (list 'operator value))))
                 (t (fail)))))
            (atom-at (depth)
-             (when (> depth 24) (fail))
+             (when (or (> depth 24) (< (cl-decf (car org-pretty-math--budget)) 0)) (fail))
              (let ((c (take)))
                (cond ((= c ?\\) (command depth))
+                     ((and (= c ?#) parameters)
+                      (let ((index (- (take) ?1)))
+                        (unless (<= 0 index (1- (length parameters))) (fail))
+                        (list 'group "" (nth index parameters))))
                      ((memq c '(?{ ?} ?^ ?_ ?& ?# ?$ ?% ?~ ?\n ?\r)) (fail))
                      ((letter c) (list 'variable (string c)))
                      (t (list 'literal (string c))))))
@@ -86,7 +129,7 @@
              (when (> depth 24) (fail))
              (let (nodes scripts)
                (space)
-               (while (and (peek) (not (eq (peek) ?})))
+               (while (and (peek) (not (eq (peek) grouped)))
                  (cond
                   ((memq (peek) '(?^ ?_))
                    (let ((kind (take)))
@@ -102,7 +145,7 @@
                        (push '(literal " ") nodes))
                      (push next nodes))))
                  (space))
-               (when grouped (unless (eq (take) ?}) (fail)))
+               (when grouped (unless (eq (take) grouped) (fail)))
                (or (nreverse nodes) (fail)))))
         (when (<= n 4096)
           (let ((tree (sequence-of 0 nil)))

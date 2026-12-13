@@ -56,14 +56,17 @@
 (defun org-pretty-math--render (tree &optional graphical)
   "Render TREE.  Use raised scripts when GRAPHICAL is non-nil."
   (catch 'unsupported
-    (cl-labels
+    (let ((remaining 8192))
+     (cl-labels
         ((draw (nodes depth offset alphabet)
            (let ((size (max org-pretty-math-script-minimum
                             (expt org-pretty-math-script-scale depth))))
              (mapconcat
               (lambda (node)
+                (when (< (cl-decf remaining) 0) (throw 'unsupported nil))
                 (let ((kind (car node)) (value (cadr node)) (children (nth 2 node)))
                   (pcase kind
+                    ('group (draw children depth offset alphabet))
                     ('alphabet
                      (when alphabet (throw 'unsupported nil))
                      (draw children depth offset value))
@@ -97,7 +100,7 @@
                                        'display (list 'raise offset))
                          (propertize text 'face face)))))))
               nodes ""))))
-      (when tree (draw tree 0 0.0 nil)))))
+      (when tree (draw tree 0 0.0 nil))))))
 
 (provide 'org-pretty-math-render)
 ;;; org-pretty-math-render.el ends here

@@ -12,6 +12,7 @@
 (require 'org-element)
 (require 'jit-lock)
 (require 'org-pretty-math-render)
+(require 'org-pretty-math-preamble)
 
 (defvar org-fragtog-ignore-predicates)
 (defvar org-pretty-math-mode)
@@ -121,6 +122,20 @@
     (jit-lock-refontify)
     (org-pretty-math--fontify (point) (point))))
 
+(defun org-pretty-math--reset-notation ()
+  (when org-pretty-math-mode
+    (clrhash org-pretty-math--cache)
+    (org-pretty-math--refresh)))
+
+(defun org-pretty-math--rules-changed (profile)
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (and org-pretty-math-mode
+                 (or (null profile) (eq profile org-pretty-math-preamble-profile)))
+        (org-pretty-math--reset-notation)))))
+
+(add-hook 'org-pretty-math--rules-changed-hook #'org-pretty-math--rules-changed)
+
 ;;;###autoload
 (defun org-pretty-math-set-display (mode)
   "Select MODE, either ‘source’ or ‘pretty’, in the current buffer."
@@ -130,6 +145,7 @@
   (if org-pretty-math-mode (org-pretty-math--refresh) (org-pretty-math-mode 1)))
 
 (defun org-pretty-math--disable ()
+  (remove-hook 'org-pretty-math--profile-changed-hook #'org-pretty-math--reset-notation t)
   (remove-hook 'post-command-hook #'org-pretty-math--move t)
   (remove-hook 'after-change-functions #'org-pretty-math--change t)
   (remove-hook 'change-major-mode-hook #'org-pretty-math--disable t)
@@ -148,6 +164,7 @@
       (setq org-pretty-math-mode nil)
       (user-error "This mode requires Org"))
     (setq org-pretty-math--cache (make-hash-table :test #'equal))
+    (add-hook 'org-pretty-math--profile-changed-hook #'org-pretty-math--reset-notation nil t)
     (add-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview nil t)
     (add-hook 'post-command-hook #'org-pretty-math--move nil t)
     (add-hook 'after-change-functions #'org-pretty-math--change nil t)

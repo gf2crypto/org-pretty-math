@@ -22,6 +22,40 @@ emacs -Q -l examples/configuration.el
 оставляет весь фрагмент в исходном виде. Существующие изображения Org
 сохраняются. Режим Hybrid пока не реализован.
 
+* Обозначения
+
+В примере загружается [[file:org-pretty-math-user.el][пользовательская конфигурация]]. Сам пакет её
+не загружает. Для своего набора правил сохраните отдельный файл Emacs
+Lisp и выберите его через =M-x org-pretty-math-reload-commands=.
+Загружайте только доверенные файлы. Новая загрузка заменяет набор
+правил из файла. Команды, добавленные интерактивно, сохраняются на
+время сеанса и имеют приоритет на своём уровне.
+
+#+begin_src emacs-lisp :eval never
+(org-pretty-math-register "\\fieldletter" "𝔽")
+(org-pretty-math-register-macro "\\vect" 1 "\\symbfit{#1}")
+(org-pretty-math-register-macro "\\vect" 1 "\\symbfit{#1}" 'coding-slides "v")
+#+end_src
+
+Второе правило оформляет аргумент команды =\vect{x}= жирным курсивом.
+В профиле =coding-slides= действует третье правило. Для =\vect[x]=
+оно использует x, для =\vect= без аргумента — v. Команда
+=M-x org-pretty-math-select-preamble= выбирает профиль текущего буфера.
+Доступны также =book=, =article= и =default= для общих правил.
+Явно выбирайте профиль, если число аргументов зависит от преамбулы.
+
+- =org-pretty-math-list-commands= и =org-pretty-math-describe-command=
+  показывают правила, добавленные пользователем.
+- =org-pretty-math-add-command= задаёт простую замену в текущем профиле.
+  =org-pretty-math-edit-command= открывает файл для постоянных правил.
+- =org-pretty-math-scan-preamble= перечисляет объявления в строках
+  =LATEX_HEADER= и =LATEX_HEADER_EXTRA= текущего документа. Эта команда
+  не исполняет TeX и не подключает внешние файлы.
+- =org-pretty-math-report-unsupported= считает неизвестные имена команд
+  в формулах. Можно выбрать имя и добавить простую замену. Для макроса
+  с аргументами опишите правило в файле. Известное имя само по себе
+  не гарантирует, что пакет покажет всю формулу.
+
 * Проверка
 
 Для пакетной проверки достаточно Emacs с Org. Тест взаимодействия
@@ -30,7 +64,7 @@ emacs -Q -l examples/configuration.el
 установленного пакета.
 
 #+begin_src sh
-emacs -Q --batch -L . -L tests -l org-compat-test -l math-test -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -L tests -l org-compat-test -l math-test -l registry-test -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l tests/bench.el
 #+end_src
 

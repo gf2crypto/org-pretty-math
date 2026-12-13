@@ -14,6 +14,14 @@
 \(C^{(2)}\), \(C_{\mathrm{pub}}\), \(G_{\mathrm{sec}}\),
 \(a_{i,j}^{(s)}\) и \(x^{q^{m-1}}\).
 
+** Пользовательские обозначения
+
+Сравните \(\vect{x}\), \(\vect{\alpha}\), \(\matr{A}\), \(\code{C}\)
+и \(\matr{G}_{\str{pub}}\).
+
+В профиле coding-slides проверьте \(\gatr\), \(\vect[e]\) и \(\gf[q^m]\).
+В профиле book проверьте \(\bfe\) и \(\Pr{x}{A}\).
+
 ** Операторы
 
 For \(x\in\mathbb{F}_q\), compare \(\operatorname{wt}(x)\) and \(\log q\).

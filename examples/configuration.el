@@ -4,6 +4,8 @@
 (let ((here (file-name-directory (or load-file-name buffer-file-name))))
   (add-to-list 'load-path (file-name-directory (directory-file-name here)))
   (require 'org-pretty-math)
+  (org-pretty-math-reload-commands
+   (expand-file-name "../org-pretty-math-user.el" here))
   (find-file (expand-file-name "typography-demo.org" here))
   (org-pretty-math-mode 1))
 
