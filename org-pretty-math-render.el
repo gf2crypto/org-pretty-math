@@ -1,0 +1,103 @@
+;;; org-pretty-math-render.el --- Render parsed math as a string -*- lexical-binding: t; -*-
+
+;;; Code:
+(require 'org-pretty-math-parser)
+
+(defgroup org-pretty-math nil
+  "Display mathematical notation in Org buffers."
+  :group 'org)
+
+(defcustom org-pretty-math-script-scale 0.75
+  "Size factor per level of scripts."
+  :type 'float)
+(defcustom org-pretty-math-script-minimum 0.55
+  "Minimum size of nested scripts relative to normal text."
+  :type 'float)
+(defcustom org-pretty-math-superscript-raise 0.4
+  "Raise superscripts by this fraction of the parent height."
+  :type 'float)
+(defcustom org-pretty-math-subscript-lower 0.22
+  "Lower subscripts by this fraction of the parent height."
+  :type 'float)
+
+(defface org-pretty-math-variable-face '((t :slant italic))
+  "Mathematical variables.")
+(defface org-pretty-math-operator-face '((t :slant normal))
+  "Named operators.")
+(defface org-pretty-math-symbol-face '((t :inherit default))
+  "Mathematical symbols.")
+(defface org-pretty-math-script-face '((t nil))
+  "Additional styling of indices.")
+
+(defconst org-pretty-math--alphabets
+  '(("mathbb" #x1D538 #x1D552 "ℂℍℕℙℚℝℤ" "CHNPQRZ")
+    ("mathcal" #x1D49C #x1D4B6 "ℬℰℱℋℐℒℳℛℯℊℴ" "BEFHILMRego")
+    ("mathfrak" #x1D504 #x1D51E "ℭℌℑℜℨ" "CHIRZ")
+    ("symbfit" #x1D468 #x1D482)
+    ("boldsymbol" #x1D468 #x1D482)
+    ("mathbf" #x1D400 #x1D41A)
+    ("mathsf" #x1D5A0 #x1D5BA)))
+
+(defun org-pretty-math--styled (char alphabet)
+  "Map CHAR to a Unicode mathematical ALPHABET, or reject it."
+  (let* ((spec (assoc alphabet org-pretty-math--alphabets))
+         (special (cl-position char (nth 4 spec))))
+    (cond (special (aref (nth 3 spec) special))
+          ((and spec (<= ?A char ?Z)) (+ (nth 1 spec) (- char ?A)))
+          ((and spec (<= ?a char ?z)) (+ (nth 2 spec) (- char ?a)))
+          ((and (member alphabet '("symbfit" "boldsymbol")) (<= ?α char ?ω))
+           (+ #x1D736 (- char ?α)))
+          ((and (member alphabet '("symbfit" "boldsymbol")) (<= ?Α char ?Ω))
+           (+ #x1D71C (- char ?Α)))
+          ((and (equal alphabet "mathbb") (<= ?0 char ?9))
+           (+ #x1D7D8 (- char ?0)))
+          (t (throw 'unsupported nil)))))
+
+(defun org-pretty-math--render (tree &optional graphical)
+  "Render TREE.  Use raised scripts when GRAPHICAL is non-nil."
+  (catch 'unsupported
+    (cl-labels
+        ((draw (nodes depth offset alphabet)
+           (let ((size (max org-pretty-math-script-minimum
+                            (expt org-pretty-math-script-scale depth))))
+             (mapconcat
+              (lambda (node)
+                (let ((kind (car node)) (value (cadr node)) (children (nth 2 node)))
+                  (pcase kind
+                    ('alphabet
+                     (when alphabet (throw 'unsupported nil))
+                     (draw children depth offset value))
+                    ('script
+                     (let* ((up (= value ?^))
+                            (delta (if up org-pretty-math-superscript-raise
+                                     (- org-pretty-math-subscript-lower)))
+                            (inner (draw children (1+ depth) (+ offset (* size delta))
+                                         alphabet)))
+                       (if graphical inner (concat (string value) "{" inner "}"))))
+                    (_
+                     (let* ((roman (member alphabet '("mathrm" "symup")))
+                            (italic (equal alphabet "mathit"))
+                            (text (if (and alphabet (not roman) (not italic))
+                                      (concat (mapcar (lambda (c)
+                                                        (org-pretty-math--styled c alphabet))
+                                                      value))
+                                    (copy-sequence value)))
+                            (face (cond (roman 'org-pretty-math-operator-face)
+                                        ((and (or italic (not alphabet)) (eq kind 'variable))
+                                         'org-pretty-math-variable-face)
+                                        ((eq kind 'symbol) 'org-pretty-math-symbol-face)
+                                        (t 'org-pretty-math-operator-face))))
+                       (when (and (or graphical (not noninteractive))
+                                  (not (cl-every #'char-displayable-p text)))
+                         (throw 'unsupported nil))
+                       (if (and graphical (> depth 0))
+                           (propertize text 'face
+                                       (list (list :height size)
+                                             'org-pretty-math-script-face face)
+                                       'display (list 'raise offset))
+                         (propertize text 'face face)))))))
+              nodes ""))))
+      (when tree (draw tree 0 0.0 nil)))))
+
+(provide 'org-pretty-math-render)
+;;; org-pretty-math-render.el ends here

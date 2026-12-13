@@ -1,0 +1,10 @@
+;;; configuration.el --- Try org-pretty-math in one buffer -*- lexical-binding: t; -*-
+
+;; Run from the repository with emacs -Q -l examples/configuration.el.
+(let ((here (file-name-directory (or load-file-name buffer-file-name))))
+  (add-to-list 'load-path (file-name-directory (directory-file-name here)))
+  (require 'org-pretty-math)
+  (find-file (expand-file-name "typography-demo.org" here))
+  (org-pretty-math-mode 1))
+
+;;; configuration.el ends here

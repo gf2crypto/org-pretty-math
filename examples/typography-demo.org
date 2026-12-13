@@ -1,0 +1,28 @@
+#+title: Формулы в Org
+#+startup: showall
+
+* Чтение и правка
+
+Поставьте курсор на формулу \(\alpha\in\mathbb{F}_{q^m}\), замените
+\(m\) на \(n\) и перейдите на следующую строку.
+
+Сравните \(x\), \(\mathbf{x}\), \(\symbfit{x}\) и \(\symbfit{\alpha}\).
+Проверьте начертание \(A\), \(\mathcal{A}\), \(\mathfrak{A}\) и \(\mathbb{A}\).
+
+** Индексы
+
+\(C^{(2)}\), \(C_{\mathrm{pub}}\), \(G_{\mathrm{sec}}\),
+\(a_{i,j}^{(s)}\) и \(x^{q^{m-1}}\).
+
+** Операторы
+
+For \(x\in\mathbb{F}_q\), compare \(\operatorname{wt}(x)\) and \(\log q\).
+
+* Что должно остаться в исходном виде
+
+Сложная дробь \(\frac{x+y}{1+\frac{1}{z}}\) и неизвестная команда
+\(\alpha+\unknown{x}\) сохраняют исходную запись целиком.
+
+#+begin_src text
+\(\alpha\in\mathbb{F}_q\)
+#+end_src
