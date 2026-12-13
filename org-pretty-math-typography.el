@@ -29,23 +29,28 @@
 (defface org-pretty-math-table-face '((t nil)) "Table cells.")
 (defface org-pretty-math-tag-face '((t nil)) "Headline tags.")
 
-(defvar org-pretty-math-profiles
+(defconst org-pretty-math--builtin-profiles
   '((minimal)
     (classic :text-font "Victor Mono" :math-font "STIX Two Math"
-             :code-font "Victor Mono")
-    (paper :text-font "STIX Two Text" :text-height 170
+             :code-font "Victor Mono"
+             ;; Match the taller lowercase letters of Victor Mono.
+             :faces ((org-pretty-math-symbol-face :height 1.25)))
+    (paper :text-font "STIX Two Text"
            :heading-font "Inter" :heading-weights (bold semi-bold)
            :heading-heights (1.24 1.14 1.06 1.0)
            :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
-           :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 150
+           :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.88
            :script-scale 0.79 :script-minimum 0.65 :line-spacing 0.15 :body-width 85
            :relation-space " " :muted t)
-    (book :text-font "STIX Two Text" :text-height 190
+    (book :text-font "STIX Two Text" :text-height 1.12
           :heading-font "STIX Two Text" :heading-heights (1.42 1.25 1.12 1.05)
           :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
-          :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 155
+          :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.82
           :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.23 :body-width 74
           :relation-space " " :muted t))
+  "Default typography profiles before user customizations.")
+
+(defvar org-pretty-math-profiles (copy-tree org-pretty-math--builtin-profiles)
   "Named typography profiles.  Use ‘org-pretty-math-define-profile’ to extend.")
 
 (defvar-local org-pretty-math-profile 'minimal)
@@ -62,7 +67,9 @@
     org-pretty-math-script-face))
 
 (defun org-pretty-math-define-profile (name &rest props)
-  "Define profile NAME from PROPS without changing any buffer."
+  "Define profile NAME from PROPS without changing any buffer.
+For :text-height and :code-height, floats are relative factors and
+integers are absolute heights in tenths of a point, as in Emacs faces."
   (unless (and name (symbolp name) (plistp props))
     (user-error "Expected a name and a property list"))
   (dolist (key '(:math-scale :script-scale :script-minimum :text-height :code-height))
@@ -287,11 +294,18 @@ Leave unspecified families alone, including those in the Minimal profile."
 (org-pretty-math--font-command org-pretty-math-set-code-font :code-font)
 
 (defun org-pretty-math-increase-font-size (&optional steps)
-  "Increase body size by STEPS points."
+  "Increase body size by STEPS points.
+Use text scale steps for relative profiles on terminals without a point size."
   (interactive "p")
-  (let ((h (or (plist-get org-pretty-math--settings :text-height)
-               (face-attribute 'default :height nil t))))
-    (org-pretty-math--adjust :text-height (max 60 (+ h (* 10 (or steps 1)))))))
+  (let* ((height (or (plist-get org-pretty-math--settings :text-height) 1.0))
+         (base (face-attribute 'default :height nil t))
+         (steps (or steps 1))
+         (delta (* 10 steps)))
+    (org-pretty-math--adjust
+     :text-height
+     (cond ((integerp height) (max 60 (+ height delta)))
+           ((<= base 1) (* height (expt text-scale-mode-step steps)))
+           (t (/ (max 60.0 (+ (* height base) delta)) base))))))
 
 (defun org-pretty-math-decrease-font-size (&optional steps)
   "Decrease body size by STEPS points."

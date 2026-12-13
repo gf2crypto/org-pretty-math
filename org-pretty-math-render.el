@@ -30,15 +30,17 @@
 Nil preserves the source to distinguish mathscr from mathcal."
   :type '(choice (const nil) string))
 
-(defface org-pretty-math-variable-face '((t :slant italic))
+;; Display strings otherwise inherit the size of the hidden LaTeX source.
+;; Use the buffer's remapped default, including text-scale-mode, as the base.
+(defface org-pretty-math-variable-face '((t :inherit default :slant italic))
   "Mathematical variables.")
-(defface org-pretty-math-operator-face '((t :slant normal))
+(defface org-pretty-math-operator-face '((t :inherit default :slant normal))
   "Named operators.")
 (defface org-pretty-math-symbol-face '((t :inherit default))
   "Mathematical symbols.")
 (defface org-pretty-math-script-face '((t nil))
   "Additional styling of indices.")
-(defface org-pretty-math-number-face '((t :slant normal))
+(defface org-pretty-math-number-face '((t :inherit default :slant normal))
   "Numerals in mathematical expressions.")
 
 (defconst org-pretty-math--alphabets
