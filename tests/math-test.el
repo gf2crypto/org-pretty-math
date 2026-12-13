@@ -215,7 +215,7 @@
       (should org-pretty-math--pending)
       (let ((org-pretty-math-time-budget nil))
         (cancel-timer org-pretty-math--resume-timer)
-        (cl-letf (((symbol-function 'input-pending-p) (lambda () nil)))
+        (cl-letf (((symbol-function 'input-pending-p) #'ignore))
           (org-pretty-math--resume (current-buffer)))
         (should (equal (opm-test-strings) '("a" "b" "c"))))
       (org-pretty-math--refresh)
