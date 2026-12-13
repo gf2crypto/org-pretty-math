@@ -96,12 +96,25 @@
   (setq org-pretty-math--cookies nil org-pretty-math--locals nil))
 
 (defun org-pretty-math--font (family sample)
-  "Return a family specification only if FAMILY supports SAMPLE."
+  "Resolve FAMILY for SAMPLE, falling back to the frame's default family.
+Leave unspecified families alone, including those in the Minimal profile."
   (when (and (display-graphic-p) family)
-    (when-let* ((entity (find-font (font-spec :family family)))
-                (font (open-font entity 18))
-                ((cl-every (lambda (c) (font-has-char-p font c)) sample)))
-      (list :family family))))
+    (let ((font (ignore-errors
+                  (when-let* ((entity (find-font (font-spec :family family))))
+                    (open-font entity 18)))))
+      (list :family
+            (if (and font (cl-every (lambda (c) (font-has-char-p font c)) sample))
+                family
+              (face-attribute 'default :family nil t))))))
+
+(defun org-pretty-math--remap-spec (spec)
+  "Apply a user face SPEC without storing fallback values in the profile."
+  (let* ((attrs (cdr spec))
+         (family (plist-get attrs :family)))
+    (when (and (stringp family) (display-graphic-p))
+      (setq attrs (plist-put (copy-sequence attrs) :family
+                             (plist-get (org-pretty-math--font family "") :family))))
+    (org-pretty-math--remap (car spec) attrs)))
 
 (defun org-pretty-math--faces (settings)
   (let* ((body (org-pretty-math--font (plist-get settings :text-font) "AaЯёж"))
@@ -144,9 +157,9 @@
          (org-pretty-math--remap face (list :foreground (face-foreground 'default nil t)))))
       ('custom
        (dolist (spec org-pretty-math-custom-faces)
-         (org-pretty-math--remap (car spec) (cdr spec)))))
+         (org-pretty-math--remap-spec spec))))
     (dolist (spec (plist-get settings :faces))
-      (org-pretty-math--remap (car spec) (cdr spec)))))
+      (org-pretty-math--remap-spec spec))))
 
 (defun org-pretty-math--apply-typography (settings)
   (org-pretty-math--restore)
@@ -169,12 +182,10 @@
   (when org-pretty-math-mode (org-pretty-math--refresh)))
 
 (defun org-pretty-math--theme-faces (&rest _)
-  ;; Named inherited faces update automatically.  Only monochrome captures
-  ;; an explicit foreground and needs new remappings.
+  ;; Both the fallback family and monochrome foreground can change.
   (dolist (buf (buffer-list))
     (with-current-buffer buf
-      (when (and org-pretty-math-typography-mode
-                 (eq org-pretty-math-color-mode 'monochrome))
+      (when org-pretty-math-typography-mode
         (mapc #'face-remap-remove-relative org-pretty-math--cookies)
         (setq org-pretty-math--cookies nil)
         (org-pretty-math--faces org-pretty-math--settings)))))
