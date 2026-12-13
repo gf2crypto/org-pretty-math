@@ -2,6 +2,30 @@
 
 ;;; Code:
 (require 'org-pretty-math-registry)
+(require 'org-pretty-math-hybrid)
+
+;; Only this explicitly trusted article uses automatic background TeX.
+;; The image preamble is independent of the export template.
+(when load-file-name
+  (let ((article (expand-file-name "../paper-d-codes/d-codes.org"
+                                   (file-name-directory load-file-name))))
+    (setf (alist-get article org-pretty-math-trusted-previews nil nil #'equal)
+          (list :header
+                (string-join
+                 '("\\documentclass{article}"
+                   "\\usepackage[T2A,T1]{fontenc}"
+                   "\\usepackage[utf8]{inputenc}"
+                   "\\usepackage[english,russian]{babel}"
+                   "\\usepackage{mathtools,amssymb,xcolor}"
+                   "\\pagestyle{empty}"
+                   "\\setcounter{MaxMatrixCols}{40}"
+                   "\\newcommand{\\vect}[1]{\\boldsymbol{#1}}"
+                   "\\newcommand{\\matr}[1]{\\boldsymbol{#1}}"
+                   "\\newcommand{\\code}[1]{\\mathcal{#1}}"
+                   "\\newcommand{\\elt}[1]{\\mathrm{#1}}"
+                   "\\newcommand{\\str}[1]{\\mathrm{#1}}") "\n")
+                :figures "figures"
+                :tikz "\\usepackage{tikz}\n\\usetikzlibrary{arrows.meta,positioning,babel}"))))
 
 (org-pretty-math-register-macro "\\vect" 1 "\\symbfit{#1}")
 (org-pretty-math-register-macro "\\matr" 1 "\\symbfit{#1}")

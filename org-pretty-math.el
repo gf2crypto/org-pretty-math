@@ -13,6 +13,7 @@
 (require 'jit-lock)
 (require 'org-pretty-math-render)
 (require 'org-pretty-math-preamble)
+(require 'org-pretty-math-hybrid)
 
 (defvar org-fragtog-ignore-predicates)
 (defvar org-pretty-math-mode)
@@ -62,6 +63,14 @@ Org LaTeX environments are always complex."
   "Return (END BODY) for a complete one-line formula starting at BEG."
   (let* ((item (org-element-context))
          (value (org-element-property :value item)))
+    (when (and org-pretty-math--preview-profile value
+               (or (and (eq (org-element-type item) 'latex-environment)
+                        (= beg (org-element-property :post-affiliated item)))
+                   (and (eq (org-element-type item) 'latex-fragment)
+                        (= beg (org-element-property :begin item))
+                        (org-pretty-math--complex-p value))))
+      ;; Keep affiliated #+NAME and #+CAPTION keywords outside the image.
+      (org-pretty-math--preview-offer beg (+ beg (length (string-trim-right value)))))
     (when (and (eq (org-element-type item) 'latex-fragment)
                (= beg (org-element-property :begin item))
                value (string-match-p (rx string-start (or "\\(" "\\[" "$")) value)
@@ -121,7 +130,11 @@ Org LaTeX environments are always complex."
           (setq end (line-end-position))
           (goto-char start)
           (unless continuing (beginning-of-line))
-          (while (re-search-forward (rx (or "\\(" "\\[" "$")) end t)
+          (while (re-search-forward
+                  (if (and (eq org-pretty-math-display 'hybrid) org-pretty-math--preview-profile)
+                      (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
+                    (rx (or "\\(" "\\[" "$")))
+                  end t)
             (let* ((beg (match-beginning 0))
                    (resume (point))
                    ;; A revealed fragment has no overlay to update.  Recheck
@@ -155,6 +168,8 @@ Org LaTeX environments are always complex."
 
 (defun org-pretty-math--move ()
   "Reveal the fragment at point and restore the one just left."
+  (when (and (eq org-pretty-math-display 'hybrid) org-pretty-math--preview-profile)
+    (org-pretty-math--preview-move))
   (when (memq org-pretty-math-display '(pretty hybrid))
     (let ((old org-pretty-math--current))
       (when (and old (not (and (<= (car old) (point)) (< (point) (cdr old)))))
@@ -240,7 +255,11 @@ Org LaTeX environments are always complex."
 (defun org-pretty-math--theme-updated (&rest _)
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
-      (when org-pretty-math-mode (org-pretty-math--queue-images)))))
+      (when org-pretty-math-mode
+        (org-pretty-math--queue-images)
+        (when (and org-pretty-math--preview-profile (eq org-pretty-math-display 'hybrid))
+          (org-pretty-math--preview-clear)
+          (jit-lock-refontify))))))
 
 (add-hook 'enable-theme-functions #'org-pretty-math--theme-updated)
 (add-hook 'disable-theme-functions #'org-pretty-math--theme-updated)
@@ -251,6 +270,7 @@ Use point here because org-fragtog also checks the previous position."
   (and org-pretty-math-mode
        (or (not (eq org-pretty-math-display 'hybrid))
            (not org-pretty-math-auto-preview)
+           org-pretty-math--preview-profile
            (save-match-data
              (let* ((item (org-element-context))
                     (complex (pcase (org-element-type item)
@@ -265,6 +285,7 @@ Use point here because org-fragtog also checks the previous position."
                (not complex))))))
 
 (defun org-pretty-math--clear ()
+  (when org-pretty-math--preview-profile (org-pretty-math--preview-clear))
   (when org-pretty-math--resume-timer (cancel-timer org-pretty-math--resume-timer))
   (setq org-pretty-math--pending nil org-pretty-math--resume-timer nil)
   (setq org-pretty-math--current nil)
@@ -274,6 +295,7 @@ Use point here because org-fragtog also checks the previous position."
 
 (defun org-pretty-math--refresh ()
   (org-pretty-math--clear)
+  (setq org-pretty-math--preview-profile (org-pretty-math--trusted-profile))
   (when (memq org-pretty-math-display '(pretty hybrid))
     (jit-lock-refontify)
     (org-pretty-math--fontify (point) (point))))
@@ -301,6 +323,7 @@ Use point here because org-fragtog also checks the previous position."
   (if org-pretty-math-mode (org-pretty-math--refresh) (org-pretty-math-mode 1)))
 
 (defun org-pretty-math--disable ()
+  (remove-hook 'window-scroll-functions #'org-pretty-math--preview-schedule t)
   (remove-hook 'org-cycle-hook #'org-pretty-math--cycle t)
   (when org-pretty-math--image-timer (cancel-timer org-pretty-math--image-timer))
   (setq org-pretty-math--image-timer nil org-pretty-math--images nil
@@ -314,7 +337,8 @@ Use point here because org-fragtog also checks the previous position."
   (remove-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview t)
   (jit-lock-unregister #'org-pretty-math--fontify)
   (org-pretty-math--clear)
-  (setq org-pretty-math--cache nil))
+  (setq org-pretty-math--cache nil org-pretty-math--preview-profile nil
+        org-pretty-math--preview-cache nil))
 
 ;;;###autoload
 (define-minor-mode org-pretty-math-mode
@@ -326,6 +350,8 @@ Use point here because org-fragtog also checks the previous position."
       (setq org-pretty-math-mode nil)
       (user-error "This mode requires Org"))
     (setq org-pretty-math--cache (make-hash-table :test #'equal))
+    (setq org-pretty-math--preview-cache (make-hash-table :test #'equal))
+    (add-hook 'window-scroll-functions #'org-pretty-math--preview-schedule nil t)
     (unless org-pretty-math--images
       (setq org-pretty-math--images (make-hash-table :test #'eq :weakness 'key)))
     (add-hook 'window-scroll-functions #'org-pretty-math--queue-images nil t)

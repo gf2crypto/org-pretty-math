@@ -1,0 +1,81 @@
+;;; check-hybrid.el --- Measure actual graphical previews -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; Run explicitly in a separate graphical Emacs.  This test forces visible
+;; and off-screen previews of an already trusted local file.  It invokes TeX
+;; and may take several minutes.  Only aggregate counts are reported.
+
+;;; Code:
+(require 'org-pretty-math)
+
+(defun opm-check-hybrid--rows ()
+  (let (rows)
+    (org-element-map (org-element-parse-buffer) '(latex-fragment latex-environment)
+      (lambda (item)
+        (let* ((value (org-element-property :value item))
+               (env (eq (org-element-type item) 'latex-environment))
+               (beg (org-element-property (if env :post-affiliated :begin) item)))
+          (when (or env (string-match-p (rx string-start (or "\\(" "\\[" "$")) value))
+            (push (list beg (+ beg (length (string-trim-right value)))
+                        (cond ((not env) :fragments)
+                              ((string-match-p (rx string-start (* blank) "\\begin{figure}") value)
+                               :figures)
+                              (t :environments)))
+                  rows))))
+      nil nil '(comment-block src-block example-block export-block))
+    (nreverse rows)))
+
+(defun opm-check-hybrid--result (row)
+  (pcase-let* ((`(,beg ,end ,kind) row)
+               (ovs (cl-remove-if-not
+                     (lambda (ov) (or (overlay-get ov 'org-pretty-math-hybrid)
+                                      (overlay-get ov 'org-pretty-math)))
+                     (overlays-at beg)))
+               (ov (and (= 1 (length ovs)) (= beg (overlay-start (car ovs)))
+                        (= end (overlay-end (car ovs))) (car ovs))))
+    (when (and ov (overlay-get ov 'org-pretty-math-hybrid))
+      (org-pretty-math--preview-start ov)
+      (while org-pretty-math--preview-process
+        (accept-process-output org-pretty-math--preview-process 0.1)))
+    (let ((value (and ov (overlay-get ov 'display))))
+      (cond
+       ((and (stringp value) (> (length value) 0)
+             (cl-loop for i from 0 below (length value)
+                      always (or (memq (aref value i) '(?\s ?\t))
+                                 (let ((font (font-at i nil value)))
+                                   (and font (font-has-char-p font (aref value i)))))))
+        :strings)
+       ((and (eq (car-safe value) 'image) (eq (plist-get (cdr value) :type) 'svg)
+             (let ((size (image-size value t))) (and (> (car size) 2) (> (cdr size) 2))))
+        kind)
+       (t :failed)))))
+
+(defun opm-check-hybrid (file)
+  "Measure previews for trusted FILE without visiting or editing it."
+  (interactive "fTrusted Org file: ")
+  (unless (display-graphic-p) (user-error "A graphical frame is required"))
+  (let ((org-mode-hook nil) (org-inhibit-startup t)
+        (org-pretty-math-time-budget nil) (gc-cons-threshold (* 100 1024 1024)))
+    (with-temp-buffer
+      (org-mode)
+      (insert-file-contents file)
+      (setq-local buffer-file-name (expand-file-name file))
+      (unless (org-pretty-math--trusted-profile) (user-error "No trusted profile"))
+      (goto-char (point-max))
+      (let ((tick (buffer-chars-modified-tick))
+            (rows (opm-check-hybrid--rows))
+            (counts (list :strings 0 :fragments 0 :environments 0 :figures 0 :failed 0)))
+        (unwind-protect
+            (progn
+              (org-pretty-math-set-display 'hybrid)
+              (org-pretty-math--fontify (point-min) (point-max))
+              (dolist (row rows)
+                (cl-incf (plist-get counts (opm-check-hybrid--result row))))
+              (cl-assert (= tick (buffer-chars-modified-tick)))
+              (message "Total %d, %S" (length rows) counts)
+              counts)
+          (org-pretty-math-mode -1)
+          (setq-local buffer-file-name nil))))))
+
+(provide 'check-hybrid)
+;;; check-hybrid.el ends here
