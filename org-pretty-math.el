@@ -20,6 +20,23 @@
 (defvar-local org-pretty-math--cache nil)
 (defvar-local org-pretty-math--current nil)
 
+(defcustom org-pretty-math-auto-preview t
+  "Allow active org-fragtog to preview complex formulas in Hybrid.
+Leave this off when editing untrusted documents."
+  :group 'org-pretty-math :type 'boolean)
+
+(defcustom org-pretty-math-complex-regexp
+  (rx (or "\n" (seq "\\" (or "begin" "frac" "tfrac" "dfrac" "sfrac"
+                             "binom" "tbinom" "sqrt" "substack") word-end)))
+  "Pattern identifying fragments to leave to Org in Hybrid.
+Org LaTeX environments are always complex."
+  :group 'org-pretty-math :type 'regexp)
+
+(defun org-pretty-math--complex-p (value)
+  (let ((case-fold-search nil))
+    (and (eq org-pretty-math-display 'hybrid)
+         (string-match-p org-pretty-math-complex-regexp value))))
+
 (defun org-pretty-math--parse-cached (body)
   (let ((key (gethash body org-pretty-math--cache 'absent)))
     (if (eq key 'absent)
@@ -35,7 +52,9 @@
          (value (org-element-property :value item)))
     (when (and (eq (org-element-type item) 'latex-fragment)
                (= beg (org-element-property :begin item))
-               value (<= (length value) 4100)
+               value (string-match-p (rx string-start (or "\\(" "\\[" "$")) value)
+               (<= (length value) 4100)
+               (not (org-pretty-math--complex-p value))
                (not (string-match-p "\n" value)))
       (let* ((end (- (org-element-property :end item)
                      (org-element-property :post-blank item)))
@@ -58,7 +77,7 @@
 
 (defun org-pretty-math--fontify (start end)
   "Consider whole lines touching START through END, preserving match data."
-  (when (and org-pretty-math-mode (eq org-pretty-math-display 'pretty))
+  (when (and org-pretty-math-mode (memq org-pretty-math-display '(pretty hybrid)))
     (let ((cursor (point)))
       (save-match-data
         (save-excursion
@@ -83,7 +102,7 @@
 
 (defun org-pretty-math--move ()
   "Reveal the fragment at point and restore the one just left."
-  (when (eq org-pretty-math-display 'pretty)
+  (when (memq org-pretty-math-display '(pretty hybrid))
     (let ((old org-pretty-math--current))
       (when (and old (not (and (<= (car old) (point)) (< (point) (cdr old)))))
         (setq org-pretty-math--current nil)
@@ -99,7 +118,7 @@
         (delete-overlay ov)))))
 
 (defun org-pretty-math--change (beg end _old-length)
-  (when (eq org-pretty-math-display 'pretty)
+  (when (memq org-pretty-math-display '(pretty hybrid))
     (let ((from (save-excursion (goto-char beg) (line-beginning-position)))
           (to (save-excursion (goto-char end) (line-end-position))))
       (remove-overlays from to 'org-pretty-math t)
@@ -107,8 +126,18 @@
       (jit-lock-refontify from to))))
 
 (defun org-pretty-math--ignore-preview ()
-  "Suppress automatic image previews while this buffer uses Source or Pretty."
-  (and org-pretty-math-mode (memq org-pretty-math-display '(source pretty))))
+  "Let org-fragtog handle only complex fragments in Hybrid.
+Use point here because org-fragtog also checks the previous position."
+  (and org-pretty-math-mode
+       (or (not (eq org-pretty-math-display 'hybrid))
+           (not org-pretty-math-auto-preview)
+           (save-match-data
+             (let ((item (org-element-context)))
+               (pcase (org-element-type item)
+                 ('latex-environment nil)
+                 ('latex-fragment
+                  (not (org-pretty-math--complex-p (org-element-property :value item))))
+                 (_ t)))))))
 
 (defun org-pretty-math--clear ()
   (setq org-pretty-math--current nil)
@@ -118,7 +147,7 @@
 
 (defun org-pretty-math--refresh ()
   (org-pretty-math--clear)
-  (when (eq org-pretty-math-display 'pretty)
+  (when (memq org-pretty-math-display '(pretty hybrid))
     (jit-lock-refontify)
     (org-pretty-math--fontify (point) (point))))
 
@@ -138,9 +167,9 @@
 
 ;;;###autoload
 (defun org-pretty-math-set-display (mode)
-  "Select MODE, either ‘source’ or ‘pretty’, in the current buffer."
-  (interactive (list (intern (completing-read "Math: " '("source" "pretty") nil t))))
-  (unless (memq mode '(pretty source)) (user-error "Unknown display %s" mode))
+  "Select MODE, either ‘source’, ‘pretty’ or ‘hybrid’, in this buffer."
+  (interactive (list (intern (completing-read "Math: " '("source" "pretty" "hybrid") nil t))))
+  (unless (memq mode '(pretty source hybrid)) (user-error "Unknown display %s" mode))
   (setq org-pretty-math-display mode)
   (if org-pretty-math-mode (org-pretty-math--refresh) (org-pretty-math-mode 1)))
 
