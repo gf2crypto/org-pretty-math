@@ -119,11 +119,43 @@ Resolve a single local TikZ input only inside the configured directory."
 (defun org-pretty-math--preview-at-point-p (ov)
   (and (overlay-buffer ov) (<= (overlay-start ov) (point)) (< (point) (overlay-end ov))))
 
+(defun org-pretty-math--preview-width ()
+  "Return the pixel budget shared by all windows showing this buffer."
+  ;; With visual-line-mode an oversized image can stall Emacs 30 redisplay.
+  ;; Body width includes line numbers.  Leave room for continuation glyphs.
+  (cl-loop for win in (get-buffer-window-list nil nil t)
+           when (display-graphic-p (window-frame win))
+           minimize (with-selected-window win
+                      (max 1 (- (window-body-width win t)
+                                (line-number-display-width t)
+                                (* 2 (frame-char-width)))))))
+
+(defun org-pretty-math--preview-fit (image width)
+  "Limit IMAGE to WIDTH without changing the cached image descriptor."
+  (if (and width (eq (car-safe image) 'image)
+           (not (eql width (plist-get (cdr image) :max-width))))
+      (cons 'image (plist-put (copy-sequence (cdr image)) :max-width width))
+    image))
+
+(defun org-pretty-math--preview-resize (win)
+  "Refit ready previews after WIN or its margins change."
+  (with-current-buffer (window-buffer win)
+    (save-restriction
+      (widen)
+      (let ((width (org-pretty-math--preview-width)))
+        (dolist (ov (overlays-in (point-min) (point-max)))
+          (when-let* ((image (overlay-get ov 'org-pretty-math-svg))
+                      (fitted (org-pretty-math--preview-fit image width))
+                      ((not (eq fitted image))))
+            (overlay-put ov 'org-pretty-math-svg fitted)
+            ;; Keep the source visible while editing the fragment.
+            (when (eq image (overlay-get ov 'display))
+              (overlay-put ov 'display fitted))))))))
+
 (defun org-pretty-math--preview-put (ov image)
-  (when-let* ((win (get-buffer-window (overlay-buffer ov) 'visible))
-              ((eq (car-safe image) 'image)))
-    (setq image (cons 'image (plist-put (copy-sequence (cdr image)) :max-width
-                                       (max 100 (- (window-body-width win t) 24))))))
+  ;; Run after margin adjustments by modes such as Olivetti.
+  (add-hook 'window-size-change-functions #'org-pretty-math--preview-resize 95 t)
+  (setq image (org-pretty-math--preview-fit image (org-pretty-math--preview-width)))
   (overlay-put ov 'org-pretty-math-hybrid 'ready)
   (overlay-put ov 'org-pretty-math-svg image)
   (if (org-pretty-math--preview-at-point-p ov)
@@ -340,6 +372,7 @@ Stable Org has no separate lookup API.  Mirror the forbuffer branch of
       (overlay-put ov 'display nil))))
 
 (defun org-pretty-math--preview-clear ()
+  (remove-hook 'window-size-change-functions #'org-pretty-math--preview-resize t)
   (when org-pretty-math--preview-timer (cancel-timer org-pretty-math--preview-timer))
   (setq org-pretty-math--preview-timer nil org-pretty-math--preview-editing nil)
   (save-restriction
