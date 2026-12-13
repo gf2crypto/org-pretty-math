@@ -25,6 +25,10 @@
 (defcustom org-pretty-math-relation-space ""
   "Extra space on each side of a relation."
   :type 'string)
+(defcustom org-pretty-math-mathscr-font nil
+  "Distinct script family with Latin letters at ASCII positions.
+Nil preserves the source to distinguish mathscr from mathcal."
+  :type '(choice (const nil) string))
 
 (defface org-pretty-math-variable-face '((t :slant italic))
   "Mathematical variables.")
@@ -92,7 +96,19 @@
                         (t (throw 'unsupported nil)))))
                     ('alphabet
                      (when alphabet (throw 'unsupported nil))
-                     (draw children depth offset value))
+                     (if (not (equal value "mathscr"))
+                         (draw children depth offset value)
+                       (let* ((inner (draw children depth offset "mathrm"))
+                              (family org-pretty-math-mathscr-font)
+                              (entity (and graphical family
+                                           (find-font (font-spec :family family))))
+                              (font (and entity (open-font entity 18))))
+                         (unless (and font (string-match-p "\\`[A-Za-z]+\\'" inner)
+                                      (cl-every (lambda (c) (font-has-char-p font c)) inner))
+                           (throw 'unsupported nil))
+                         (add-face-text-property 0 (length inner)
+                                                 (list :family family :slant 'normal) nil inner)
+                         inner)))
                     ('script
                      (let* ((up (= value ?^))
                             (delta (if up org-pretty-math-superscript-raise

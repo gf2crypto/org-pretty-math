@@ -153,6 +153,7 @@
   (setq org-pretty-math--settings (copy-tree settings))
   (dolist (pair '((:line-spacing . line-spacing)
                   (:math-scale . org-pretty-math-scale)
+                  (:mathscr-font . org-pretty-math-mathscr-font)
                   (:script-scale . org-pretty-math-script-scale)
                   (:script-minimum . org-pretty-math-script-minimum)
                   (:superscript-raise . org-pretty-math-superscript-raise)

@@ -57,7 +57,7 @@
             (nth 6 entity))))))
 
 (defconst org-pretty-math--fonts
-  '("mathbb" "mathcal" "mathfrak" "mathrm" "mathbf" "mathit" "mathsf"
+  '("mathbb" "mathcal" "mathscr" "mathfrak" "mathrm" "mathbf" "mathit" "mathsf"
     "boldsymbol" "symbfit" "symup"))
 
 (defun org-pretty-math--known-p (name)
