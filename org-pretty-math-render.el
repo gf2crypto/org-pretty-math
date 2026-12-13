@@ -63,6 +63,9 @@ Nil preserves the source to distinguish mathscr from mathcal."
            (+ #x1D71C (- char ?Α)))
           ((and (equal alphabet "mathbb") (<= ?0 char ?9))
            (+ #x1D7D8 (- char ?0)))
+          ;; Unicode provides bold digits, but no bold italic digit series.
+          ((and (member alphabet '("mathbf" "symbfit" "boldsymbol")) (<= ?0 char ?9))
+           (+ #x1D7CE (- char ?0)))
           (t (throw 'unsupported nil)))))
 
 (defun org-pretty-math--render (tree &optional graphical)
@@ -79,6 +82,20 @@ Nil preserves the source to distinguish mathscr from mathcal."
                 (let ((kind (car node)) (value (cadr node)) (children (nth 2 node)))
                   (pcase kind
                     ('group (draw children depth offset alphabet))
+                    ('root
+                     (draw (append '((symbol "√") (literal "(")) children
+                                   '((literal ")"))) depth offset alphabet))
+                    ('binomial
+                     ;; Use an explicit function name.  Protect commas inside
+                     ;; either argument from becoming extra argument separators.
+                     (let ((args (mapcar (lambda (nodes)
+                                           (let ((s (draw nodes depth offset alphabet)))
+                                             (if (string-search "," s)
+                                                 (concat "(" s ")") s)))
+                                         (list children (nth 3 node)))))
+                       (concat (draw '((operator "binom") (literal "(")) depth offset nil)
+                               (car args) (draw '((literal ", ")) depth offset nil)
+                               (cadr args) (draw '((literal ")")) depth offset nil))))
                     ('accent
                      (let ((inner (draw children depth offset alphabet))
                            (mark (cdr (assoc value org-pretty-math--accents))))

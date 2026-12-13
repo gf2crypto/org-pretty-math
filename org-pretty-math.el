@@ -39,7 +39,7 @@ Leave this off when editing untrusted documents."
 
 (defcustom org-pretty-math-complex-regexp
   (rx (or "\n" (seq "\\" (or "begin" "frac" "tfrac" "dfrac" "sfrac"
-                             "binom" "tbinom" "sqrt" "substack") word-end)))
+                             "substack" "underbrace" "xrightarrow" "limits") word-end)))
   "Pattern identifying fragments to leave to Org in Hybrid.
 Org LaTeX environments are always complex."
   :group 'org-pretty-math :type 'regexp)

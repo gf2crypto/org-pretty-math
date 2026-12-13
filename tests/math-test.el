@@ -48,6 +48,36 @@
                   "\\mathbb" "\\text{\\unknown}" "{a+b}^2" "x%y" "^i"))
     (should-not (opm-test-draw body))))
 
+(ert-deftest opm-pretty-linear-notation ()
+  (dolist (pair '(("{x}^{2}" . "x^{2}")
+                  ("{{\\alpha}}" . "α")
+                  ("\\symbfit{0}" . "𝟎")
+                  ("\\mathbf{A2}" . "𝐀𝟐")
+                  ("\\mathbb{2}" . "𝟚")
+                  ("a\\prec b\\preccurlyeq c" . "a≺b≼c")
+                  ("f\\colon A\\subsetneq B\\ni x" . "f:A⊊B∋x")
+                  ("a\\wedge b\\not\\subseteq A" . "a∧b⊈A")
+                  ("x\\![i\\!]" . "x[i]")
+                  ("\\binom{n+1}{k}^{2}" . "binom(n+1, k)^{2}")
+                  ("\\tbinom n2" . "binom(n, 2)")
+                  ("\\binom{i,j}{k}" . "binom((i,j), k)")
+                  ("\\sqrt{x+y}z" . "√(x+y)z")
+                  ("\\sqrt x+y" . "√(x)+y")
+                  ("\\Pr[A]" . "Pr[A]")))
+    (should (equal (opm-test-draw (car pair)) (cdr pair))))
+  (dolist (bad '("{a+b}^2" "{}" "{x" "\\binom{n}" "\\sqrt" "\\sqrt[3]{x}"
+                 "\\not\\alpha" "\\not\\unknown" "\\!" "\\binom{\\bad}{k}"))
+    (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-hybrid-keeps-pretty-notation ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "A \\(\\binom{m}{k}\\) B \\(\\sqrt{n}\\).")
+    (org-pretty-math-set-display 'hybrid)
+    (should (equal (opm-test-strings) '("binom(m, k)" "√(n)")))
+    (goto-char 4)
+    (should (org-pretty-math--ignore-preview))))
+
 (ert-deftest opm-update-edited-fragment ()
   (with-temp-buffer
     (org-mode)
