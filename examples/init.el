@@ -10,10 +10,16 @@
   (org-pretty-math-reload-commands (expand-file-name "org-pretty-math-user.el" root)))
 
 (defun my/org-pretty-math-setup ()
-  "Enable Pretty and keep the current layout in this Org buffer."
+  "Use Hybrid for trusted local files and Pretty elsewhere.
+Keep an active typography profile, starting new buffers in Minimal."
   (interactive)
-  (org-pretty-math-set-display 'pretty)
-  (org-pretty-math-select-profile 'minimal))
+  (org-pretty-math-set-display
+   (if (and (not (bound-and-true-p untrusted-content))
+            (org-pretty-math--trusted-profile))
+       'hybrid
+     'pretty))
+  (unless org-pretty-math-typography-mode
+    (org-pretty-math-select-profile 'minimal)))
 
 (add-hook 'org-mode-hook #'my/org-pretty-math-setup 90)
 
