@@ -9,7 +9,7 @@
 Из корня репозитория запустите отдельный Emacs с демонстрационным файлом.
 
 #+begin_src sh
-emacs -Q -l examples/configuration.el
+emacs -Q -l "$PWD/examples/configuration.el"
 #+end_src
 
 Вызовите =M-x org-pretty-math-set-display= и выберите =source= для
@@ -75,6 +75,43 @@ Lisp и выберите его через =M-x org-pretty-math-reload-commands=
   с аргументами опишите правило в файле. Известное имя само по себе
   не гарантирует, что пакет покажет всю формулу.
 
+* Типографика
+
+Демобуфер открывается с профилем Paper. Команда
+=M-x org-pretty-math-select-profile= переключает оформление текущего буфера.
+Minimal сохраняет исходные шрифты. Classic использует Victor Mono и
+STIX Two Math. В Paper основной текст набран STIX Two Text. Book увеличивает
+кегль, межстрочные интервалы и заголовки. Если семейство недоступно или
+не прошло проверку глифов, сохраняется прежний шрифт. Ширину текста
+профиль меняет только при уже включённом Olivetti.
+
+Для временной настройки используйте команды =org-pretty-math-set-text-font=,
+=org-pretty-math-set-heading-font=, =org-pretty-math-set-code-font=,
+=org-pretty-math-set-math-font= и =org-pretty-math-increase-font-size=
+или =org-pretty-math-decrease-font-size=. Команда
+=org-pretty-math-reset-typography= снимает локальное оформление.
+
+Создайте копию настроек командой =org-pretty-math-create-profile=.
+С префиксом =C-u= в неё также войдут режим отображения и профиль
+преамбулы. Команда =org-pretty-math-edit-profile= принимает список
+свойств. Сохраните результат через =org-pretty-math-save-profile=
+и восстановите через =org-pretty-math-load-profile=. Файл хранит данные.
+
+#+begin_src emacs-lisp :eval never
+(require 'org-pretty-math-typography)
+(org-pretty-math-define-profile
+ 'reading :text-font "STIX Two Text" :text-height 180
+ :math-font "STIX Two Math" :math-scale 1.05
+ :script-scale 0.8 :script-minimum 0.65 :line-spacing 0.15
+ :faces '((org-level-1 :weight bold) (org-tag :inherit shadow)))
+(org-pretty-math-select-profile 'reading)
+#+end_src
+
+Цвета по умолчанию наследуются от темы. Значение =:color-mode monochrome=
+задаёт формулам цвет основного текста, а =:color-mode custom= применяет
+настройки =org-pretty-math-custom-faces=. Профиль преамбулы =book=
+и одноимённый типографический профиль выбираются независимо.
+
 * Проверка
 
 Для пакетной проверки достаточно Emacs с Org. Тест взаимодействия
@@ -83,7 +120,7 @@ Lisp и выберите его через =M-x org-pretty-math-reload-commands=
 установленного пакета.
 
 #+begin_src sh
-emacs -Q --batch -L . -L tests -l org-compat-test -l math-test -l registry-test -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -L tests -l org-compat-test -l math-test -l registry-test -l typography-test -f ert-run-tests-batch-and-exit
 emacs -Q --batch -L . -l tests/bench.el
 #+end_src
 

@@ -19,6 +19,9 @@
 (defvar-local org-pretty-math-display 'pretty)
 (defvar-local org-pretty-math--cache nil)
 (defvar-local org-pretty-math--current nil)
+(defvar-local org-pretty-math--preview-candidates nil)
+(defvar-local org-pretty-math--image-timer nil)
+(defvar-local org-pretty-math--images nil)
 
 (defcustom org-pretty-math-auto-preview t
   "Allow active org-fragtog to preview complex formulas in Hybrid.
@@ -125,6 +128,68 @@ Org LaTeX environments are always complex."
       (setq org-pretty-math--current nil)
       (jit-lock-refontify from to))))
 
+(defun org-pretty-math--image-at (pos)
+  (cl-find-if (lambda (ov) (eq (overlay-get ov 'org-overlay-type) 'org-latex-overlay))
+              (overlays-at pos)))
+
+(defun org-pretty-math--image-colors ()
+  (list (face-foreground 'default nil t) (face-background 'default nil t)
+        (face-foreground 'org-latex-and-related nil t)))
+
+(defun org-pretty-math--record-images ()
+  ;; Only record images just supplied by org-fragtog, never pre-existing ones.
+  (dolist (pos org-pretty-math--preview-candidates)
+    (when-let* (((<= (point-min) pos (point-max)))
+                (ov (org-pretty-math--image-at pos)))
+      (puthash ov (org-pretty-math--image-colors) org-pretty-math--images)))
+  (setq org-pretty-math--preview-candidates nil))
+
+(defun org-pretty-math--queue-images (&rest _)
+  (when (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid)
+             org-pretty-math-auto-preview (bound-and-true-p org-fragtog-mode)
+             org-pretty-math--images (> (hash-table-count org-pretty-math--images) 0)
+             (not org-pretty-math--image-timer))
+    (setq org-pretty-math--image-timer
+          (run-with-idle-timer 0.3 nil #'org-pretty-math--update-image (current-buffer)))))
+
+(defun org-pretty-math--update-image (buffer)
+  "Refresh at most one visible, outdated Hybrid image in BUFFER."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq org-pretty-math--image-timer nil)
+      (when (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid)
+                 org-pretty-math-auto-preview (bound-and-true-p org-fragtog-mode))
+        (catch 'done
+          (dolist (window (get-buffer-window-list nil nil 'visible))
+            (with-selected-window window
+              (let ((colors (org-pretty-math--image-colors)))
+                (dolist (ov (overlays-in (window-start) (window-end nil t)))
+                  (when-let* ((previous (gethash ov org-pretty-math--images))
+                              ((not (equal previous colors)))
+                              (pos (overlay-start ov))
+                              ((not (or (invisible-p pos)
+                                        (and (<= pos (point)) (< (point) (overlay-end ov)))))))
+                    (remhash ov org-pretty-math--images)
+                    (save-excursion
+                      (goto-char pos)
+                      (let ((mark-active nil))
+                        (when (memq (org-element-type (org-element-context))
+                                    '(latex-fragment latex-environment))
+                          (delete-overlay ov)
+                          (org-latex-preview)
+                          (when-let* ((new (org-pretty-math--image-at pos)))
+                            (puthash new colors org-pretty-math--images)))))
+                    (org-pretty-math--queue-images)
+                    (throw 'done t)))))))))))
+
+(defun org-pretty-math--theme-updated (&rest _)
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when org-pretty-math-mode (org-pretty-math--queue-images)))))
+
+(add-hook 'enable-theme-functions #'org-pretty-math--theme-updated)
+(add-hook 'disable-theme-functions #'org-pretty-math--theme-updated)
+
 (defun org-pretty-math--ignore-preview ()
   "Let org-fragtog handle only complex fragments in Hybrid.
 Use point here because org-fragtog also checks the previous position."
@@ -132,12 +197,17 @@ Use point here because org-fragtog also checks the previous position."
        (or (not (eq org-pretty-math-display 'hybrid))
            (not org-pretty-math-auto-preview)
            (save-match-data
-             (let ((item (org-element-context)))
-               (pcase (org-element-type item)
-                 ('latex-environment nil)
-                 ('latex-fragment
-                  (not (org-pretty-math--complex-p (org-element-property :value item))))
-                 (_ t)))))))
+             (let* ((item (org-element-context))
+                    (complex (pcase (org-element-type item)
+                               ('latex-environment t)
+                               ('latex-fragment
+                                (org-pretty-math--complex-p
+                                 (org-element-property :value item))))))
+               (when complex
+                 (let ((pos (org-element-property :begin item)))
+                   (unless (org-pretty-math--image-at pos)
+                     (cl-pushnew pos org-pretty-math--preview-candidates))))
+               (not complex))))))
 
 (defun org-pretty-math--clear ()
   (setq org-pretty-math--current nil)
@@ -174,6 +244,11 @@ Use point here because org-fragtog also checks the previous position."
   (if org-pretty-math-mode (org-pretty-math--refresh) (org-pretty-math-mode 1)))
 
 (defun org-pretty-math--disable ()
+  (when org-pretty-math--image-timer (cancel-timer org-pretty-math--image-timer))
+  (setq org-pretty-math--image-timer nil org-pretty-math--images nil
+        org-pretty-math--preview-candidates nil)
+  (remove-hook 'window-scroll-functions #'org-pretty-math--queue-images t)
+  (remove-hook 'post-command-hook #'org-pretty-math--record-images t)
   (remove-hook 'org-pretty-math--profile-changed-hook #'org-pretty-math--reset-notation t)
   (remove-hook 'post-command-hook #'org-pretty-math--move t)
   (remove-hook 'after-change-functions #'org-pretty-math--change t)
@@ -193,6 +268,10 @@ Use point here because org-fragtog also checks the previous position."
       (setq org-pretty-math-mode nil)
       (user-error "This mode requires Org"))
     (setq org-pretty-math--cache (make-hash-table :test #'equal))
+    (unless org-pretty-math--images
+      (setq org-pretty-math--images (make-hash-table :test #'eq :weakness 'key)))
+    (add-hook 'window-scroll-functions #'org-pretty-math--queue-images nil t)
+    (add-hook 'post-command-hook #'org-pretty-math--record-images 90 t)
     (add-hook 'org-pretty-math--profile-changed-hook #'org-pretty-math--reset-notation nil t)
     (add-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview nil t)
     (add-hook 'post-command-hook #'org-pretty-math--move nil t)

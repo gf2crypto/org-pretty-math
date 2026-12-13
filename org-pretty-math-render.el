@@ -19,6 +19,12 @@
 (defcustom org-pretty-math-subscript-lower 0.22
   "Lower subscripts by this fraction of the parent height."
   :type 'float)
+(defcustom org-pretty-math-scale 1.0
+  "Scale mathematical text relative to the surrounding text."
+  :type 'float)
+(defcustom org-pretty-math-relation-space ""
+  "Extra space on each side of a relation."
+  :type 'string)
 
 (defface org-pretty-math-variable-face '((t :slant italic))
   "Mathematical variables.")
@@ -28,6 +34,8 @@
   "Mathematical symbols.")
 (defface org-pretty-math-script-face '((t nil))
   "Additional styling of indices.")
+(defface org-pretty-math-number-face '((t :slant normal))
+  "Numerals in mathematical expressions.")
 
 (defconst org-pretty-math--alphabets
   '(("mathbb" #x1D538 #x1D552 "ℂℍℕℙℚℝℤ" "CHNPQRZ")
@@ -85,7 +93,11 @@
                                                         (org-pretty-math--styled c alphabet))
                                                       value))
                                     (copy-sequence value)))
-                            (face (cond (roman 'org-pretty-math-operator-face)
+                            (face (cond ((and alphabet (not roman) (not italic))
+                                         'org-pretty-math-symbol-face)
+                                        ((string-match-p "^[0-9]$" text)
+                                         'org-pretty-math-number-face)
+                                        (roman 'org-pretty-math-operator-face)
                                         ((and (or italic (not alphabet)) (eq kind 'variable))
                                          'org-pretty-math-variable-face)
                                         ((eq kind 'symbol) 'org-pretty-math-symbol-face)
@@ -93,12 +105,17 @@
                        (when (and (or graphical (not noninteractive))
                                   (not (cl-every #'char-displayable-p text)))
                          (throw 'unsupported nil))
-                       (if (and graphical (> depth 0))
-                           (propertize text 'face
-                                       (list (list :height size)
-                                             'org-pretty-math-script-face face)
-                                       'display (list 'raise offset))
-                         (propertize text 'face face)))))))
+                       (when (and (not (string-empty-p org-pretty-math-relation-space))
+                                  (member text '("=" "∈" "∉" "→" "≤" "≥" "≠" "<" ">" "≈" "≡")))
+                         (setq text (concat org-pretty-math-relation-space text
+                                            org-pretty-math-relation-space)))
+                       (when graphical
+                         (setq face (list (list :height (float (* size org-pretty-math-scale)))
+                                          face))
+                         (when (> depth 0)
+                           (push 'org-pretty-math-script-face (cdr face))
+                           (put-text-property 0 (length text) 'display (list 'raise offset) text)))
+                       (propertize text 'face face))))))
               nodes ""))))
       (when tree (draw tree 0 0.0 nil))))))
 

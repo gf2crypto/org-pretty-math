@@ -1,7 +1,8 @@
 #+title: Формулы в Org
 #+startup: showall
+#+language: ru
 
-* Чтение и правка
+* Вес слова                        :article:lecture:
 
 Поставьте курсор на формулу \(\alpha\in\mathbb{F}_{q^m}\), замените
 \(m\) на \(n\) и перейдите на следующую строку.
@@ -9,12 +10,42 @@
 Сравните \(x\), \(\mathbf{x}\), \(\symbfit{x}\) и \(\symbfit{\alpha}\).
 Проверьте начертание \(A\), \(\mathcal{A}\), \(\mathfrak{A}\) и \(\mathbb{A}\).
 
-** Индексы
+** Индексы и алфавиты
 
 \(C^{(2)}\), \(C_{\mathrm{pub}}\), \(G_{\mathrm{sec}}\),
 \(a_{i,j}^{(s)}\) и \(x^{q^{m-1}}\).
 
-** Пользовательские обозначения
+** Определение и теорема
+
+#+begin_definition
+Вес слова \(\vect{x}\) равен числу его ненулевых координат.
+#+end_definition
+
+#+begin_theorem
+Для любого слова \(\vect{x}\) длины \(n\) выполнено
+\(0\le\operatorname{wt}(\vect{x})\le n\).
+#+end_theorem
+
+#+begin_proof
+Каждая из \(n\) координат даёт вклад 0 или 1 в вес слова.
+#+end_proof
+
+*** Example
+
+The word \(\vect{x}=(1,0,1)\) has weight two.
+
+| Слово | Вес |
+|-------+-----|
+|   000 |   0 |
+|   101 |   2 |
+|   111 |   3 |
+
+#+begin_src emacs-lisp
+(defun word-weight (word)
+  (cl-count-if-not #'zerop word))
+#+end_src
+
+* Пользовательские обозначения
 
 Сравните \(\vect{x}\), \(\vect{\alpha}\), \(\matr{A}\), \(\code{C}\)
 и \(\matr{G}_{\str{pub}}\).
@@ -22,14 +53,15 @@
 В профиле coding-slides проверьте \(\gatr\), \(\vect[e]\) и \(\gf[q^m]\).
 В профиле book проверьте \(\bfe\) и \(\Pr{x}{A}\).
 
-** Операторы
+* Проверка смены темы
 
-For \(x\in\mathbb{F}_q\), compare \(\operatorname{wt}(x)\) and \(\log q\).
+В отдельном сеансе переключитесь с тёмной темы на светлую и обратно.
+Сравните цвет текста и формулы \(\alpha\in\mathbb{F}_q\), положение
+индексов, ширину столбцов таблицы и подписи блоков.
 
-* Что должно остаться в исходном виде
-
-Сложная дробь \(\frac{x+y}{1+\frac{1}{z}}\) и неизвестная команда
-\(\alpha+\unknown{x}\) сохраняют исходную запись целиком.
+В Pretty остаётся исходная запись дроби \(\frac{x+y}{1+\frac{1}{z}}\).
+В Hybrid с org-fragtog войдите в дробь и выйдите из неё.
+Неизвестная команда \(\alpha+\unknown{x}\) сохраняет исходную запись.
 
 #+begin_src text
 \(\alpha\in\mathbb{F}_q\)

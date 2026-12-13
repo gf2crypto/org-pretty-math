@@ -4,9 +4,13 @@
 (let ((here (file-name-directory (or load-file-name buffer-file-name))))
   (add-to-list 'load-path (file-name-directory (directory-file-name here)))
   (require 'org-pretty-math)
+  (require 'org-pretty-math-typography)
   (org-pretty-math-reload-commands
    (expand-file-name "../org-pretty-math-user.el" here))
   (find-file (expand-file-name "typography-demo.org" here))
-  (org-pretty-math-mode 1))
+  (setq-local org-format-latex-options
+              (plist-put (copy-sequence org-format-latex-options) :scale 2))
+  (org-pretty-math-mode 1)
+  (org-pretty-math-select-profile 'paper))
 
 ;;; configuration.el ends here
