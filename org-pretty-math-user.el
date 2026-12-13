@@ -4,6 +4,14 @@
 (require 'org-pretty-math-registry)
 (require 'org-pretty-math-hybrid)
 
+(defun org-pretty-math-user--article-org-cache-p (value)
+  "Allow Org's inline previews when the two preambles agree."
+  (let ((case-fold-search nil))
+    (and (string-match-p (rx string-start (or "\\(" "\\[" "$")) value)
+         ;; Org's header uses upright bold and redefines probability.
+         (not (string-match-p (rx "\\" (or "matr" "vect" "symbfit" "Pr")
+                                  (not (in "a-zA-Z"))) value)))))
+
 ;; Only this explicitly trusted article uses automatic background TeX.
 ;; The image preamble is independent of the export template.
 (when load-file-name
@@ -24,8 +32,12 @@
                    "\\newcommand{\\code}[1]{\\mathcal{#1}}"
                    "\\newcommand{\\elt}[1]{\\mathrm{#1}}"
                    "\\newcommand{\\str}[1]{\\mathrm{#1}}") "\n")
+                :org-cache-p #'org-pretty-math-user--article-org-cache-p
                 :figures "figures"
-                :tikz "\\usepackage{tikz}\n\\usetikzlibrary{arrows.meta,positioning,babel}"))))
+                ;; Emit SVG paths directly, even without Ghostscript.
+                :tikz (concat "\\def\\pgfsysdriver{pgfsys-dvisvgm.def}\n"
+                              "\\usepackage{tikz}\n"
+                              "\\usetikzlibrary{arrows.meta,positioning,babel}")))))
 
 (org-pretty-math-register-macro "\\vect" 1 "\\symbfit{#1}")
 (org-pretty-math-register-macro "\\matr" 1 "\\symbfit{#1}")

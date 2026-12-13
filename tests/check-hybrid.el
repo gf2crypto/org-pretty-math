@@ -55,6 +55,7 @@
   (interactive "fTrusted Org file: ")
   (unless (display-graphic-p) (user-error "A graphical frame is required"))
   (let ((org-mode-hook nil) (org-inhibit-startup t)
+        (org-pretty-math-disk-cache nil) ; Audit actual generation without writing to FILE's project.
         (org-pretty-math-time-budget nil) (gc-cons-threshold (* 100 1024 1024)))
     (with-temp-buffer
       (org-mode)
@@ -68,6 +69,8 @@
         (unwind-protect
             (progn
               (org-pretty-math-set-display 'hybrid)
+              ;; Realize frame faces before querying thousands of glyphs.
+              (redisplay t)
               (org-pretty-math--fontify (point-min) (point-max))
               (dolist (row rows)
                 (cl-incf (plist-get counts (opm-check-hybrid--result row))))

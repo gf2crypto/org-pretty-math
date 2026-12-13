@@ -3,7 +3,7 @@
 ;;; Commentary:
 ;; A profile is an explicit grant to typeset snippets from one local file.
 ;; Run stable Org's converter in a separate Emacs, one job per buffer.
-;; Never use the article's export preamble or write to the article directory.
+;; Only verified SVGs persist in Org's preview directory.
 
 ;;; Code:
 (require 'cl-lib)
@@ -14,10 +14,17 @@
 (defvar org-pretty-math-mode)
 (defvar org-pretty-math-display)
 (defvar org-pretty-math-auto-preview)
+(defcustom org-pretty-math-disk-cache t
+  "Reuse and save trusted Hybrid SVGs in `org-preview-latex-image-directory'.
+When nil, only cache background previews in the current buffer."
+  :group 'org-pretty-math :type 'boolean)
+
 (defvar org-pretty-math-trusted-previews nil
   "Alist of trusted local file names and preview settings.
 Each entry has the form (FILE :header STRING :figures DIR :tikz STRING).
 DIR, relative to FILE, and the extra TikZ preamble are optional.
+Optional :org-cache-p is a predicate on unchanged source that explicitly
+allows reusing Org's own SVG despite differences in the preview preamble.
 Only set this in your own Lisp configuration.  TeX is executable code.")
 
 (defvar-local org-pretty-math--preview-profile nil)
@@ -123,23 +130,84 @@ Resolve a single local TikZ input only inside the configured directory."
       (setq org-pretty-math--preview-editing ov)
     (overlay-put ov 'display image)))
 
-(defun org-pretty-math--preview-ready (ov key path)
+(defun org-pretty-math--preview-directory ()
+  (when (and org-pretty-math-disk-cache buffer-file-name
+             (stringp org-preview-latex-image-directory)
+             (not (string-empty-p org-preview-latex-image-directory))
+             (not (file-remote-p buffer-file-name))
+             (not (file-remote-p org-preview-latex-image-directory)))
+    (expand-file-name org-preview-latex-image-directory
+                      (file-name-directory buffer-file-name))))
+
+(defun org-pretty-math--org-preview-file (dir value)
+  "Return the native SVG file name for VALUE at point in DIR.
+Stable Org has no separate lookup API.  Mirror the forbuffer branch of
+`org-format-latex' without creating directories, overlays or TeX jobs."
+  (let ((proc (cdr (assq org-preview-latex-default-process
+                         org-preview-latex-process-alist))))
+    (when (and (equal (plist-get proc :image-output-type) "svg")
+               (not (plist-get proc :latex-header))
+               (when-let* ((compatible (plist-get org-pretty-math--preview-profile :org-cache-p)))
+                 (funcall compatible value)))
+      (let* ((colors
+              (mapcar (lambda (attr)
+                        (pcase (plist-get org-format-latex-options attr)
+                          ('auto (face-attribute (face-at-point) attr nil 'default))
+                          ('default (face-attribute 'default attr nil))
+                          (other other)))
+                      '(:foreground :background)))
+             (hash (sha1 (prin1-to-string
+                          (append (list org-format-latex-header
+                                        org-latex-default-packages-alist
+                                        org-latex-packages-alist
+                                        org-format-latex-options 'forbuffer value)
+                                  colors)))))
+        (expand-file-name (concat "org-ltximg_" hash ".svg") dir)))))
+
+(defun org-pretty-math--save-svg (file bytes)
+  "Publish BYTES atomically.  A read-only cache must not prevent display."
+  (when (and file org-pretty-math-disk-cache)
+    (condition-case nil
+        (let ((dir (file-name-directory file)) tmp)
+          (make-directory dir t)
+          (unless (or (file-symlink-p file) (file-directory-p file))
+            (unwind-protect
+                (let ((coding-system-for-write 'no-conversion))
+                  (setq tmp (make-temp-file (expand-file-name ".opm-" dir)))
+                  (write-region bytes nil tmp nil 'silent)
+                  (rename-file tmp file t)
+                  (setq tmp nil))
+              (when tmp (delete-file tmp)))))
+      (file-error nil))))
+
+(defun org-pretty-math--preview-ready (ov key path &optional destination)
   (let* ((bytes (with-temp-buffer
                   (set-buffer-multibyte nil)
                   (insert-file-contents-literally path)
                   (buffer-string)))
          (image (create-image bytes 'svg t :ascent 'center)))
-    (unless (and image (string-match-p "<svg\\b" bytes)
+    (unless (and image (string-match-p "<svg\\b" bytes) (string-search "</svg>" bytes)
                  (string-match-p (rx "<" (or "path" "use" "rect" "text" "polygon")) bytes)
                  (let ((size (image-size image t)))
                    (and (> (car size) 0) (> (cdr size) 0))))
       (error "Empty SVG"))
+    (org-pretty-math--save-svg destination bytes)
     (when (>= (hash-table-count org-pretty-math--preview-cache) 128)
       (clrhash org-pretty-math--preview-cache))
     (puthash key image org-pretty-math--preview-cache)
-    (org-pretty-math--preview-put ov image)))
+    (org-pretty-math--preview-put ov image)
+    t))
 
-(defun org-pretty-math--preview-finish (process buffer ov key dir)
+(defun org-pretty-math--preview-restore (ov key file)
+  (if-let* ((image (gethash key org-pretty-math--preview-cache)))
+      (progn (org-pretty-math--preview-put ov image) t)
+    (and file
+         (condition-case nil
+             (and (file-regular-p file) (not (file-symlink-p file))
+                  (org-pretty-math--preview-ready ov key file))
+           (error nil)))))
+
+(defun org-pretty-math--preview-finish (process buffer ov key dir destination)
   (unwind-protect
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
@@ -150,82 +218,91 @@ Resolve a single local TikZ input only inside the configured directory."
                        (org-pretty-math--preview-active-p))
               (condition-case nil
                   (if (zerop (process-exit-status process))
-                      (org-pretty-math--preview-ready ov key (expand-file-name "preview.svg" dir))
+                      (org-pretty-math--preview-ready
+                       ov key (expand-file-name "preview.svg" dir) destination)
                     (overlay-put ov 'org-pretty-math-hybrid 'failed))
                 (error (overlay-put ov 'org-pretty-math-hybrid 'failed))))
             (org-pretty-math--preview-schedule))))
     (when-let* ((timer (process-get process 'timeout))) (cancel-timer timer))
     (when (file-directory-p dir) (delete-directory dir t))))
 
+(defun org-pretty-math--preview-launch (ov key payload destination)
+  (let* ((buffer (current-buffer))
+         (dir (make-temp-file "opm-preview-" t))
+         (default-directory (file-name-as-directory dir))
+         (process-environment (copy-sequence process-environment)))
+    (setenv "TEXMFOUTPUT" dir)
+    (setenv "openout_any" "p")
+    (condition-case err
+        (progn
+          (setq org-pretty-math--preview-process
+                (make-process
+                 :name "org-pretty-math-preview" :buffer nil :noquery t
+                 :connection-type 'pipe :coding 'binary
+                 :command (list (expand-file-name invocation-name invocation-directory)
+                                "-Q" "--batch" "-l" org-pretty-math--worker-file
+                                "-f" "org-pretty-math--preview-worker")
+                 :sentinel
+                 (lambda (p _event)
+                   (when (memq (process-status p) '(exit signal))
+                     (org-pretty-math--preview-finish p buffer ov key dir destination)))))
+          (overlay-put ov 'org-pretty-math-hybrid 'running)
+          (process-put org-pretty-math--preview-process 'timeout
+                       (run-at-time 45 nil
+                                    (lambda (p)
+                                      (when (process-live-p p) (delete-process p)))
+                                    org-pretty-math--preview-process))
+          (process-send-string org-pretty-math--preview-process
+                               (concat (base64-encode-string payload t) "\n"))
+          (process-send-eof org-pretty-math--preview-process))
+      (error
+       (unless org-pretty-math--preview-process (delete-directory dir t))
+       (signal (car err) (cdr err))))))
+
 (defun org-pretty-math--preview-start (ov)
-  "Start or reuse one preview for OV.  Never pass document text to a shell."
-  (when (and (not org-pretty-math--preview-process)
-             (org-pretty-math--preview-active-p)
+  "Restore OV immediately or queue it behind the single running job."
+  (when (and (org-pretty-math--preview-active-p)
              (equal org-pretty-math--preview-profile (org-pretty-math--trusted-profile))
              (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending)
              (not (org-pretty-math--preview-at-point-p ov)))
-    (overlay-put ov 'org-pretty-math-hybrid 'failed)
-    (when-let* ((request (org-pretty-math--preview-request
-                          (buffer-substring-no-properties (overlay-start ov) (overlay-end ov))
-                          org-pretty-math--preview-profile)))
-      (let* ((print-length nil) (print-level nil)
-             (payload (encode-coding-string
-                       (prin1-to-string (append request (list (org-pretty-math--preview-options))))
-                       'utf-8))
-             (key (secure-hash 'sha256 payload))
-             (cached (gethash key org-pretty-math--preview-cache)))
-        (if cached (org-pretty-math--preview-put ov cached)
-          (let* ((buffer (current-buffer))
-                 (dir (make-temp-file "opm-preview-" t))
-                 (default-directory (file-name-as-directory dir))
-                 (process-environment (copy-sequence process-environment)))
-            (setenv "TEXMFOUTPUT" dir)
-            (setenv "openout_any" "p")
-            (condition-case err
-                (progn
-                  (setq org-pretty-math--preview-process
-                        (make-process
-                         :name "org-pretty-math-preview" :buffer nil :noquery t
-                         :connection-type 'pipe :coding 'binary
-                         :command (list (expand-file-name invocation-name invocation-directory)
-                                        "-Q" "--batch" "-l" org-pretty-math--worker-file
-                                        "-f" "org-pretty-math--preview-worker")
-                         :sentinel
-                         (lambda (p _event)
-                           (when (memq (process-status p) '(exit signal))
-                             (org-pretty-math--preview-finish p buffer ov key dir)))))
-                  (overlay-put ov 'org-pretty-math-hybrid 'running)
-                  (process-put org-pretty-math--preview-process 'timeout
-                               (run-at-time 45 nil
-                                            (lambda (p)
-                                              (when (process-live-p p) (delete-process p)))
-                                            org-pretty-math--preview-process))
-                  (process-send-string org-pretty-math--preview-process
-                                       (concat (base64-encode-string payload t) "\n"))
-                  (process-send-eof org-pretty-math--preview-process))
-              (error
-               (unless org-pretty-math--preview-process (delete-directory dir t))
-               (signal (car err) (cdr err))))))))))
+    (let* ((source (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)))
+           (request (org-pretty-math--preview-request source org-pretty-math--preview-profile)))
+      (if (not request)
+          (overlay-put ov 'org-pretty-math-hybrid 'failed)
+        (let* ((print-length nil) (print-level nil)
+               (payload (encode-coding-string
+                         (prin1-to-string (append request (list (org-pretty-math--preview-options))))
+                         'utf-8))
+               ;; Bump the prefix when changing the worker's rendering pipeline.
+               (key (secure-hash 'sha256 (concat "opm-dvisvgm-1:" payload)))
+               (dir (org-pretty-math--preview-directory))
+               (file (and dir (expand-file-name (concat "org-pretty-math_" key ".svg") dir))))
+          (or (org-pretty-math--preview-restore ov key file)
+              (and dir (equal source (cadr request))
+                   (when-let* ((native (save-excursion
+                                         (goto-char (overlay-start ov))
+                                         (org-pretty-math--org-preview-file dir source))))
+                     (org-pretty-math--preview-restore ov native native)))
+              org-pretty-math--preview-process
+              (org-pretty-math--preview-launch ov key payload file)))))))
 
 (defun org-pretty-math--preview-next (buffer)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq org-pretty-math--preview-timer nil)
       (when (org-pretty-math--preview-active-p)
-        (catch 'started
-          (dolist (win (get-buffer-window-list nil nil 'visible))
-            (with-selected-window win
-              (dolist (ov (overlays-in (window-start) (window-end nil t)))
-                (when (and (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending)
-                           (not (org-pretty-math--preview-at-point-p ov))
-                           (not (invisible-p (overlay-start ov))))
-                  (condition-case nil (org-pretty-math--preview-start ov)
-                    (error (overlay-put ov 'org-pretty-math-hybrid 'failed)))
-                  (when org-pretty-math--preview-process (throw 'started t)))))))))))
+        ;; Cached neighbours need not wait for a slow TeX job.
+        (dolist (win (get-buffer-window-list nil nil 'visible))
+          (with-selected-window win
+            (dolist (ov (overlays-in (window-start) (window-end nil t)))
+              (when (and (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending)
+                         (not (org-pretty-math--preview-at-point-p ov))
+                         (not (invisible-p (overlay-start ov))))
+                (condition-case nil (org-pretty-math--preview-start ov)
+                  (error (overlay-put ov 'org-pretty-math-hybrid 'failed)))))))))))
 
 (defun org-pretty-math--preview-schedule (&rest _)
   (when (and (org-pretty-math--preview-active-p)
-             (not org-pretty-math--preview-process)
              (not org-pretty-math--preview-timer))
     (setq org-pretty-math--preview-timer
           (run-with-idle-timer 0.2 nil #'org-pretty-math--preview-next (current-buffer)))))

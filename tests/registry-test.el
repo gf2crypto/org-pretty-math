@@ -12,6 +12,16 @@
        (org-mode)
        ,@body)))
 
+(ert-deftest opm-article-compatible-org-previews ()
+  (opm-test-with-registry
+    (let ((org-pretty-math-trusted-previews nil))
+      (org-pretty-math-reload-commands (locate-library "org-pretty-math-user.el"))
+      (let ((check (plist-get (cdar org-pretty-math-trusted-previews) :org-cache-p)))
+        (should (funcall check "\\(\\frac{\\code{C}}{2}\\)"))
+        (dolist (command '("\\matr" "\\vect" "\\symbfit" "\\Pr"))
+          (should-not (funcall check (concat "\\(\\frac{" command "{A}}{2}\\)"))))
+        (should-not (funcall check "\\begin{equation}x=1\\end{equation}"))))))
+
 (ert-deftest opm-test-profiles ()
   (opm-test-with-registry
     (org-pretty-math-reload-commands (locate-library "org-pretty-math-user.el"))
