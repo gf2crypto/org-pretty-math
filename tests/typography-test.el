@@ -40,6 +40,21 @@
         (org-pretty-math--remap-spec spec)
         (should (equal (plist-get (cdr spec) :family) "Missing"))))))
 
+(ert-deftest opm-paper-heading-fonts ()
+  (with-temp-buffer
+    (org-mode)
+    (let ((before (copy-tree face-remapping-alist)))
+      (cl-letf (((symbol-function 'org-pretty-math--font)
+                 (lambda (family _) (when family (list :family family)))))
+        (org-pretty-math-select-profile 'paper)
+        (dotimes (index 8)
+          (let* ((face (intern (format "org-level-%d" (1+ index))))
+                 (attrs (flatten-tree (alist-get face face-remapping-alist))))
+            (should (equal (plist-get attrs :family) "Inter"))
+            (should (eq (plist-get attrs :weight) (if (zerop index) 'bold 'semi-bold)))))
+        (org-pretty-math-select-profile 'minimal)
+        (should (equal before face-remapping-alist))))))
+
 (ert-deftest opm-profiles-reversible ()
   (with-temp-buffer
     (org-mode)

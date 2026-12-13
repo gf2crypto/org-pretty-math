@@ -34,7 +34,8 @@
     (classic :text-font "Victor Mono" :math-font "STIX Two Math"
              :code-font "Victor Mono")
     (paper :text-font "STIX Two Text" :text-height 170
-           :heading-font "TeX Gyre Heros" :heading-heights (1.24 1.14 1.06 1.0)
+           :heading-font "Inter" :heading-weights (bold semi-bold)
+           :heading-heights (1.24 1.14 1.06 1.0)
            :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
            :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 150
            :script-scale 0.79 :script-minimum 0.65 :line-spacing 0.15 :body-width 85
@@ -120,6 +121,7 @@ Leave unspecified families alone, including those in the Minimal profile."
   (let* ((body (org-pretty-math--font (plist-get settings :text-font) "AaЯёж"))
          (title (org-pretty-math--font (plist-get settings :heading-font) "AaЯёж"))
          (levels (plist-get settings :heading-heights))
+         (weights (plist-get settings :heading-weights))
          (math (org-pretty-math--font (plist-get settings :math-font) "α∈𝔽𝒙𝜶"))
          (variables (org-pretty-math--font (plist-get settings :math-variable-font) "Ax"))
          (operators (org-pretty-math--font (plist-get settings :operator-font) "log"))
@@ -129,9 +131,11 @@ Leave unspecified families alone, including those in the Minimal profile."
          (muted (plist-get settings :muted)))
     (org-pretty-math--remap 'default body (and height (list :height height)))
     (dotimes (index 8)
-      (let ((scale (or (nth index levels) (car (last levels)))))
+      (let ((scale (or (nth index levels) (car (last levels))))
+            (weight (or (nth index weights) (car (last weights)))))
         (org-pretty-math--remap (intern (format "org-level-%d" (1+ index)))
-                                title (and scale (list :height scale)))))
+                                title (and scale (list :height scale))
+                                (and weight (list :weight weight)))))
     (org-pretty-math--remap 'org-pretty-math-symbol-face math)
     (org-pretty-math--remap 'org-pretty-math-variable-face variables)
     (org-pretty-math--remap 'org-pretty-math-operator-face operators)

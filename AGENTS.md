@@ -323,7 +323,8 @@
 | Элемент | Шрифт |
 |---|---|
 | Основной текст | STIX Two Text |
-| Заголовки | TeX Gyre Heros |
+| Заголовки первого уровня | Inter Bold |
+| Заголовки остальных уровней | Inter SemiBold |
 | Математические символы | STIX Two Math |
 | Математические переменные | STIX Two Text Italic |
 | Математические операторы | STIX Two Text Regular |
@@ -380,7 +381,7 @@
 **Paper**
 
 - Основной текст: STIX Two Text.
-- Заголовки: TeX Gyre Heros.
+- Для заголовков первого уровня использовать Inter Bold, для остальных — Inter SemiBold.
 - Математика: STIX Two Math.
 - Код: Victor Mono.
 - Приглушенная служебная разметка.
@@ -410,7 +411,8 @@
  'paper
  :text-font "STIX Two Text"
  :text-height 170
- :heading-font "TeX Gyre Heros"
+ :heading-font "Inter"
+ :heading-weights '(bold semi-bold)
  :math-font "STIX Two Math"
  :math-variable-font "STIX Two Text"
  :code-font "Victor Mono"
