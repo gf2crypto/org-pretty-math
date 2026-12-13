@@ -24,6 +24,8 @@
     (should (equal (opm-test-draw "\\eect\\gatr") "𝒆𝑮"))
     (should (equal (opm-test-draw "\\gf[q^m]") "𝔽_{q^{m}}"))
     (should-not (opm-test-draw "\\vect[x"))
+    (org-pretty-math-select-preamble 'crypto-slides)
+    (should (equal (opm-test-draw "\\Verify(x)") "Vrfy(x)"))
     (org-pretty-math-select-preamble 'book)
     (should (equal (opm-test-draw "\\Pr{i}{A}") "Pr_{i}[A]"))
     (should-not (opm-test-draw "\\gatr"))))
@@ -56,15 +58,15 @@
 
 (ert-deftest opm-test-report ()
   (opm-test-with-registry
-    (insert "#+LATEX_HEADER: \\newcommand{\\foo}{\\bar}\n"
+    (insert "#+LATEX_HEADER: \\newcommand{\\foo}{\\unknownbar}\n"
             "#+LATEX_HEADER_EXTRA: % \\def\\skip{x}\n\n"
-            "\\(\\foo\\foo+\\bar+\\alpha\\)\n\n"
+            "\\(\\foo\\foo+\\unknownbar+\\alpha\\)\n\n"
             "#+begin_src text\n\\(\\skip\\)\n#+end_src\n")
     (should (equal (org-pretty-math--declarations) '(("foo" "newcommand" 1))))
-    (should (equal (org-pretty-math--unknown) '(("foo" . 2) ("bar" . 1))))
+    (should (equal (org-pretty-math--unknown) '(("foo" . 2) ("unknownbar" . 1))))
     (org-pretty-math-register "\\foo" "F")
     (org-pretty-math-scan-preamble)
-    (should (equal (org-pretty-math--unknown) '(("bar" . 1))))))
+    (should (equal (org-pretty-math--unknown) '(("unknownbar" . 1))))))
 
 (provide 'registry-test)
 ;;; registry-test.el ends here

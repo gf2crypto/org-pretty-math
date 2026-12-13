@@ -75,6 +75,21 @@
                 (let ((kind (car node)) (value (cadr node)) (children (nth 2 node)))
                   (pcase kind
                     ('group (draw children depth offset alphabet))
+                    ('accent
+                     (let ((inner (draw children depth offset alphabet))
+                           (mark (cdr (assoc value org-pretty-math--accents))))
+                       (cond
+                        ((and graphical (member value '("overline" "underline")))
+                         (add-face-text-property
+                          0 (length inner) (if (equal value "overline")
+                                               '(:overline t) '(:underline t)) nil inner)
+                         inner)
+                        ((and (= (length inner) 1)
+                              (or (and noninteractive (not graphical)) (char-displayable-p mark)))
+                         (let ((result (concat inner (string mark))))
+                           (set-text-properties 1 2 (text-properties-at 0 inner) result)
+                           result))
+                        (t (throw 'unsupported nil)))))
                     ('alphabet
                      (when alphabet (throw 'unsupported nil))
                      (draw children depth offset value))

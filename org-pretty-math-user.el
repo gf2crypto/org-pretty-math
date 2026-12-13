@@ -37,5 +37,11 @@
 (org-pretty-math-register-macro "\\GF" 1 "\\mathbb{F}_{#1}" 'article)
 (org-pretty-math-register-macro "\\vecspace" 1 "\\mathcal{#1}" 'article)
 
+;; Algorithms declared as named operators in the cryptography slides.
+(dolist (op '(("Enc" . "Enc") ("Gen" . "Gen") ("Dec" . "Dec") ("Mac" . "Mac")
+              ("Verify" . "Vrfy") ("SignForge" . "Sig-forge") ("MacForge" . "Mac-forge")))
+  (org-pretty-math-register-macro (concat "\\" (car op)) 0
+                                  (concat "\\operatorname{" (cdr op) "}") 'crypto-slides))
+
 (provide 'org-pretty-math-user)
 ;;; org-pretty-math-user.el ends here

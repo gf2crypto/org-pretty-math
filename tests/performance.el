@@ -1,0 +1,131 @@
+;;; performance.el --- Local batch measurements for Org and Pretty -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; Input files are never visited.  Report only timings, sizes and counts.
+;; Run in emacs -Q --batch -L . -l tests/performance.el [FILE ...].
+
+;;; Code:
+(require 'org-pretty-math)
+(require 'font-lock)
+(require 'seq)
+
+(defun opm-bench-live-bytes ()
+  (cl-loop for (_kind size used) in (garbage-collect) sum (* size used)))
+
+(defun opm-bench-time (fn)
+  (let ((start (current-time)))
+    (funcall fn)
+    (* 1000.0 (float-time (time-subtract (current-time) start)))))
+
+(defun opm-bench-screen ()
+  (let ((start (point)))
+    (forward-line 40)
+    (jit-lock-fontify-now start (point))))
+
+(defun opm-bench-target ()
+  ;; Pick one variable inside an ordinary, complete inline fragment.
+  (goto-char 1)
+  (catch 'found
+    (while (re-search-forward (rx "\\(" (in "a-zA-Z")) nil t)
+      (let ((pos (match-beginning 0)))
+        (when (save-excursion (goto-char pos) (org-pretty-math--fragment pos))
+          (throw 'found (point)))))
+    (error "No suitable inline formula")))
+
+(defun opm-bench-run (file pretty)
+  (let ((start-bytes (opm-bench-live-bytes))
+        (org-inhibit-startup t)
+        (org-mode-hook nil)
+        (org-export-use-babel nil)
+        (org-src-fontify-natively nil)
+        (gc-cons-threshold (* 64 1024 1024))
+        (org-pretty-math-time-budget nil)
+        (parses 0)
+        open scroll edit memory typing)
+    (with-temp-buffer
+      (setq open
+            (opm-bench-time
+             (lambda ()
+               (org-mode)
+               (insert-file-contents file)
+               (goto-char 1)
+               (font-lock-set-defaults)
+               (jit-lock-register #'font-lock-fontify-region)
+               (when pretty (org-pretty-math-mode 1))
+               (opm-bench-screen))))
+      (let ((screens 0))
+        (setq scroll (opm-bench-time
+                      (lambda ()
+                        (while (and (< screens 20) (not (eobp)))
+                          (opm-bench-screen)
+                          (cl-incf screens)))))
+        (setq scroll (/ scroll (max 1 screens))))
+      (setq memory (/ (- (opm-bench-live-bytes) start-bytes) 1048576.0))
+      (let ((pos (opm-bench-target))
+            (parser (symbol-function 'org-pretty-math--parse)))
+        (jit-lock-fontify-now (line-beginning-position) (line-end-position))
+        (cl-letf (((symbol-function 'org-pretty-math--parse)
+                   (lambda (body &optional stack parameters)
+                     (unless stack (cl-incf parses))
+                     (funcall parser body stack parameters))))
+          (setq edit
+                (/ (opm-bench-time
+                    (lambda ()
+                      (dotimes (k 10)
+                        (goto-char pos)
+                        (when pretty (org-pretty-math--move))
+                        (delete-char -1)
+                        (insert-char (+ ?a k))
+                        (jit-lock-fontify-now (line-beginning-position) (line-end-position))
+                        (end-of-line)
+                        (when pretty (org-pretty-math--move)))))
+                   10)))
+        (goto-char pos)
+        (when pretty (org-pretty-math--move))
+        (setq typing
+              (/ (opm-bench-time
+                  (lambda ()
+                    (dotimes (k 10)
+                      (delete-char -1)
+                      (insert-char (+ ?a k))
+                      (jit-lock-fontify-now (line-beginning-position) (line-end-position))
+                      (when pretty (org-pretty-math--move)))))
+                 10)))
+      (when pretty (org-pretty-math-mode -1)))
+    (list open scroll edit memory parses typing)))
+
+(defun opm-bench-report (label file)
+  (let (plain pretty)
+    (dotimes (i 5)
+      (if (= (mod i 2) 0)
+          (progn (push (opm-bench-run file nil) plain) (push (opm-bench-run file t) pretty))
+        (push (opm-bench-run file t) pretty) (push (opm-bench-run file nil) plain)))
+    (dolist (runs (list plain pretty))
+      (princ (format "%s %s" label (if (eq runs plain) "Org" "Pretty")))
+      (dotimes (i 6)
+        (let ((v (sort (mapcar (lambda (r) (nth i r)) runs) #'<)))
+          (princ (format " %.3f[%.3f,%.3f]" (nth 2 v) (car v) (nth 4 v)))))
+      (terpri))))
+
+(defun opm-bench-synthetic (n)
+  (let ((file (make-temp-file (expand-file-name ".benchmark-" default-directory))))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (dotimes (i n)
+              (insert (format "Text \\(x_{%d}+\\vect{a}\\in\\mathbb{F}_{q^m}\\) text.\n\n" i))))
+          (when (= n 1000)
+            (opm-bench-run file nil)
+            (opm-bench-run file t))
+          (opm-bench-report n file))
+      (delete-file file))))
+
+(when noninteractive
+  (org-pretty-math-reload-commands (locate-library "org-pretty-math-user.el"))
+  (princ "N mode open-ms page-ms edit-ms live-MiB parses-per-ten-edits typing-ms\n")
+  (mapc #'opm-bench-synthetic '(1000 5000 10000))
+  (cl-loop for file in command-line-args-left for i from 1
+           do (opm-bench-report (format "real%d" i) file))
+  (setq command-line-args-left nil))
+
+;;; performance.el ends here

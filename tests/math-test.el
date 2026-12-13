@@ -175,5 +175,44 @@
           (should (= calls 3))
           (should-not (member "z" (opm-test-strings))))))))
 
+(ert-deftest opm-time-slicing-and-cancellation ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "A \\(a\\) \\(b\\) \\(c\\) D")
+    (let ((org-pretty-math-time-budget 0.0))
+      (org-pretty-math-mode 1)
+      (should (equal (opm-test-strings) '("a")))
+      (should org-pretty-math--pending)
+      (let ((org-pretty-math-time-budget nil))
+        (cancel-timer org-pretty-math--resume-timer)
+        (cl-letf (((symbol-function 'input-pending-p) (lambda () nil)))
+          (org-pretty-math--resume (current-buffer)))
+        (should (equal (opm-test-strings) '("a" "b" "c"))))
+      (org-pretty-math--refresh)
+      (org-pretty-math-mode -1)
+      (should-not org-pretty-math--resume-timer)
+      (should-not org-pretty-math--pending))))
+
+(ert-deftest opm-skip-hidden-and-cache ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "A \\(x\\)\nB \\(y\\)\nC \\(x\\)\n")
+    (let ((cover (make-overlay 9 16)))
+      (overlay-put cover 'invisible t)
+      (org-pretty-math-mode 1)
+      (org-pretty-math--fontify 1 (point-max))
+      (should (= (hash-table-count org-pretty-math--cache) 1))
+      (delete-overlay cover)
+      (org-pretty-math--fontify 9 16)
+      (should (equal (opm-test-strings) '("x" "y" "x"))))))
+
+(ert-deftest opm-paired-delimiters-and-accents ()
+  (should (equal (opm-test-draw "\\left(\\bigl[x\\bigr]\\right)") "([x])"))
+  (should (equal (opm-test-draw "\\left\\{x\\mid y\\right\\}") "{x∣y}"))
+  (should (equal (opm-test-draw "\\hat{x}") (string ?x #x302)))
+  (dolist (bad '("\\left(x" "\\right)" "\\bigl[x\\bigr)" "\\left.x\\right|"
+                 "\\widehat{ab}" "\\vec{xy}"))
+    (should-not (opm-test-draw bad))))
+
 (provide 'math-test)
 ;;; math-test.el ends here

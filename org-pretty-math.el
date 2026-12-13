@@ -22,6 +22,15 @@
 (defvar-local org-pretty-math--preview-candidates nil)
 (defvar-local org-pretty-math--image-timer nil)
 (defvar-local org-pretty-math--images nil)
+(defvar-local org-pretty-math--pending nil)
+(defvar-local org-pretty-math--resume-timer nil)
+
+(defcustom org-pretty-math-time-budget 0.008
+  "Seconds per rendering pass, checked between fragments.  Nil is unlimited."
+  :group 'org-pretty-math :type '(choice (const nil) number))
+(defcustom org-pretty-math-skip-hidden t
+  "Skip invisible fragments before asking Org to parse them."
+  :group 'org-pretty-math :type 'boolean)
 
 (defcustom org-pretty-math-auto-preview t
   "Allow active org-fragtog to preview complex formulas in Hybrid.
@@ -78,30 +87,71 @@ Org LaTeX environments are always complex."
         (overlay-put ov 'evaporate t)
         (overlay-put ov 'display text)))))
 
-(defun org-pretty-math--fontify (start end)
-  "Consider whole lines touching START through END, preserving match data."
+(defun org-pretty-math--schedule ()
+  (when (and org-pretty-math--pending (not org-pretty-math--resume-timer))
+    (setq org-pretty-math--resume-timer
+          (run-at-time 0.05 nil #'org-pretty-math--resume (current-buffer)))))
+
+(defun org-pretty-math--resume (buffer)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq org-pretty-math--resume-timer nil)
+      (when (and org-pretty-math-mode org-pretty-math--pending (not (input-pending-p)))
+        (let* ((range (pop org-pretty-math--pending))
+               (beg (max (point-min) (car range)))
+               (end (min (point-max) (cdr range))))
+          (when (< beg end)
+            (if (or noninteractive
+                    (cl-some (lambda (w) (and (< beg (window-end w t))
+                                               (< (window-start w) end)))
+                             (get-buffer-window-list nil nil 'visible)))
+                (org-pretty-math--fontify beg end t)
+              (jit-lock-refontify beg end)))))
+      (org-pretty-math--schedule))))
+
+(defun org-pretty-math--fontify (start end &optional continuing)
+  "Process lines from START to END, or resume at START if CONTINUING."
   (when (and org-pretty-math-mode (memq org-pretty-math-display '(pretty hybrid)))
-    (let ((cursor (point)))
+    (let ((cursor (point))
+          (deadline (and org-pretty-math-time-budget
+                         (+ (float-time) org-pretty-math-time-budget))))
       (save-match-data
         (save-excursion
           (goto-char end)
           (setq end (line-end-position))
           (goto-char start)
-          (beginning-of-line)
+          (unless continuing (beginning-of-line))
           (while (re-search-forward (rx (or "\\(" "\\[" "$")) end t)
             (let* ((beg (match-beginning 0))
                    (resume (point))
-                   (fragment (save-excursion
-                               (goto-char beg)
-                               (org-pretty-math--fragment beg))))
+                   ;; A revealed fragment has no overlay to update.  Recheck
+                   ;; its Org context on exit, not for each letter typed.
+                   (fragment (unless (or (and org-pretty-math-skip-hidden (invisible-p beg))
+                                         (and org-pretty-math--current
+                                              (= beg (car org-pretty-math--current))
+                                              (<= beg cursor)
+                                              (< cursor (cdr org-pretty-math--current))))
+                               (save-excursion
+                                 (goto-char beg)
+                                 (org-pretty-math--fragment beg)))))
               (if (not fragment)
                   (goto-char resume)
                 (pcase-let ((`(,finish ,body) fragment))
                   (if (and (<= beg cursor) (< cursor finish))
                       (setq org-pretty-math--current (cons beg finish))
                     (org-pretty-math--show beg finish body))
-                  (goto-char finish)))))))))
+                  (goto-char finish)))
+              (when (and deadline (< (point) end) (> (float-time) deadline))
+                (push (cons (copy-marker (point)) (copy-marker end t))
+                      org-pretty-math--pending)
+                (org-pretty-math--schedule)
+                (goto-char end))))))))
   nil)
+
+(defun org-pretty-math--cycle (&rest _)
+  (when org-pretty-math-skip-hidden
+    (dolist (window (get-buffer-window-list nil nil 'visible))
+      (jit-lock-refontify (window-start window) (window-end window t)))))
 
 (defun org-pretty-math--move ()
   "Reveal the fragment at point and restore the one just left."
@@ -120,12 +170,17 @@ Org LaTeX environments are always complex."
         (setq org-pretty-math--current (cons (overlay-start ov) (overlay-end ov)))
         (delete-overlay ov)))))
 
-(defun org-pretty-math--change (beg end _old-length)
+(defun org-pretty-math--change (beg end old-length)
   (when (memq org-pretty-math-display '(pretty hybrid))
     (let ((from (save-excursion (goto-char beg) (line-beginning-position)))
           (to (save-excursion (goto-char end) (line-end-position))))
       (remove-overlays from to 'org-pretty-math t)
-      (setq org-pretty-math--current nil)
+      (let ((old org-pretty-math--current))
+        (setq org-pretty-math--current
+              (when (and old (< (car old) beg)
+                         (< (+ beg old-length) (cdr old))
+                         (<= from (car old)) (<= (cdr old) (+ to old-length (- beg end))))
+                (cons (car old) (+ (cdr old) (- end beg old-length))))))
       (jit-lock-refontify from to))))
 
 (defun org-pretty-math--image-at (pos)
@@ -210,6 +265,8 @@ Use point here because org-fragtog also checks the previous position."
                (not complex))))))
 
 (defun org-pretty-math--clear ()
+  (when org-pretty-math--resume-timer (cancel-timer org-pretty-math--resume-timer))
+  (setq org-pretty-math--pending nil org-pretty-math--resume-timer nil)
   (setq org-pretty-math--current nil)
   (save-restriction
     (widen)
@@ -244,6 +301,7 @@ Use point here because org-fragtog also checks the previous position."
   (if org-pretty-math-mode (org-pretty-math--refresh) (org-pretty-math-mode 1)))
 
 (defun org-pretty-math--disable ()
+  (remove-hook 'org-cycle-hook #'org-pretty-math--cycle t)
   (when org-pretty-math--image-timer (cancel-timer org-pretty-math--image-timer))
   (setq org-pretty-math--image-timer nil org-pretty-math--images nil
         org-pretty-math--preview-candidates nil)
@@ -271,6 +329,7 @@ Use point here because org-fragtog also checks the previous position."
     (unless org-pretty-math--images
       (setq org-pretty-math--images (make-hash-table :test #'eq :weakness 'key)))
     (add-hook 'window-scroll-functions #'org-pretty-math--queue-images nil t)
+    (add-hook 'org-cycle-hook #'org-pretty-math--cycle nil t)
     (add-hook 'post-command-hook #'org-pretty-math--record-images 90 t)
     (add-hook 'org-pretty-math--profile-changed-hook #'org-pretty-math--reset-notation nil t)
     (add-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview nil t)

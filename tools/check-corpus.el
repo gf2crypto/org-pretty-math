@@ -1,6 +1,21 @@
 ;;; check-corpus.el --- Measure complete strings, never emit source -*- lexical-binding: t; -*-
 
 (require 'org-pretty-math)
+(defvar opm-corpus-missing (make-hash-table :test #'equal))
+(defvar opm-corpus-profiles (make-hash-table :test #'eq))
+
+(defun opm-corpus-count (body)
+  "Count commands and supported names.  Exclude TeX comments."
+  (let ((pos 0) (total 0) (known 0))
+    (while (string-match (rx (or (seq "%" (* nonl))
+                                 (seq "\\" (group (or (+ (in "a-zA-Z")) nonl))))) body pos)
+      (let ((name (match-string 1 body)))
+        (setq pos (match-end 0))
+        (when name
+          (cl-incf total)
+          (if (org-pretty-math--known-p name) (cl-incf known)
+            (cl-incf (gethash name opm-corpus-missing 0))))))
+    (list total known)))
 (let (command-line-args-left)
   (load (expand-file-name "inventory.el" (file-name-directory load-file-name)) nil t))
 
@@ -9,11 +24,13 @@
   (let* ((data (opm-inventory-file path))
          (formulas (aref data 1))
          (n (length formulas))
-         (plain 0) (global 0) (selected 0) (errors 0)
+         (plain 0) (global 0) (selected 0) (errors 0) (commands 0) (known 0)
          (builtin (make-hash-table :test #'equal))
          (profile
           (cond ((string-match-p "/intro_to_codebased_cryptography_slides/" path)
                  'coding-slides)
+                ((string-match-p "/\\(foundations_of_cryptography\\.lecture_course/slides\\|lecture_public_key_crypto/pkc\\.slides\\)\\.org\\'" path)
+                 'crypto-slides)
                 ((string-match-p "/modern-cryptography-book/" path) 'book)
                 ((string-match-p "/\\(article_hadamard[^/]*\\|pqsigrm-article\\)/" path)
                  'article))))
@@ -23,6 +40,10 @@
                       (and text (not (string-empty-p text))))))
         (cl-loop for entry across formulas
                  for body = (aref entry 1)
+                 do (let* ((org-pretty-math-preamble-profile profile)
+                           (counts (opm-corpus-count body)))
+                      (cl-incf commands (car counts))
+                      (cl-incf known (cadr counts)))
                  unless (or (equal (aref entry 0) "env") (string-match-p "\n" body))
                  do (condition-case nil
                         (progn
@@ -32,6 +53,8 @@
                           (let ((org-pretty-math-preamble-profile profile))
                             (when (draw body) (cl-incf selected))))
                       (error (cl-incf errors)))))
+      (puthash profile (cl-mapcar #'+ (gethash profile opm-corpus-profiles '(0 0 0 0))
+                                   (list n selected commands known)) opm-corpus-profiles)
       (list n plain global selected errors))))
 
 (let ((gc-cons-threshold (* 64 1024 1024))
@@ -43,6 +66,12 @@
         (princ (format "%2d %S\n" (cl-incf i) row))
         (setq sums (cl-mapcar #'+ sums row)))))
   (princ (format "Total %S\n" sums))
+  (maphash (lambda (k v) (princ (format "Profile %s %S\n" (or k 'default) v)))
+           opm-corpus-profiles)
+  (let (missing)
+    (maphash (lambda (name count) (push (cons name count) missing)) opm-corpus-missing)
+    (princ (format "Unknown %d. Most frequent %S\n" (length missing)
+                   (seq-take (sort missing (lambda (a b) (> (cdr a) (cdr b)))) 24))))
   (setq command-line-args-left nil)
   (unless (zerop (car (last sums))) (kill-emacs 1)))
 
