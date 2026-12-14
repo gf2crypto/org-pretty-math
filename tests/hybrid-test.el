@@ -280,6 +280,29 @@
             (should-not (string-search "WRONG" header))))
         (should (= tick (buffer-chars-modified-tick)))))))
 
+(ert-deftest opm-hybrid-beamer-omits-slide-canvas-only-in-previews ()
+  (with-temp-buffer
+    (org-mode)
+    (setq-local org-latex-classes
+                '(("slides" "\\documentclass{beamer}\n[EXTRA]")))
+    (insert "#+LATEX_CLASS: slides\n#+LATEX_CLASS_OPTIONS: [t,aspectratio=169]\n"
+            "#+LATEX_HEADER: \\setbeamertemplate{background}{My slide}\n"
+            "#+LATEX_HEADER: \\newcommand{\\pairs}[1]{\\binom{#1}{2}}\n\n"
+            "\\[\\pairs{n}\\]\n")
+    (let* ((org-pretty-math-preview-template-function nil)
+           (org-export-use-babel nil)
+           (before (org-export-as 'latex))
+           (header (car (org-pretty-math--preview-context))))
+      (should (string-search "\\documentclass[t,aspectratio=169]{beamer}" header))
+      (should (string-search "\\newcommand{\\pairs}" header))
+      (dolist (name '("background canvas" "background" "navigation symbols"))
+        (let ((reset (format "\\setbeamertemplate{%s}{}" name)))
+          (should (< (string-search "My slide" header) (string-search reset header)))
+          (should-not (string-search reset before))))
+      (should (equal before (org-export-as 'latex)))))
+  (let ((article "\\documentclass{article}\n% \\documentclass{beamer}\n"))
+    (should (equal article (org-pretty-math--preview-header article)))))
+
 (ert-deftest opm-hybrid-keep-context-until-directive-change ()
   (opm-test-preview-buffer
     (org-pretty-math-set-display 'hybrid)

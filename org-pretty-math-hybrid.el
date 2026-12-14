@@ -40,6 +40,22 @@ Called without arguments in the source buffer.  Return nil for no template.")
        org-pretty-math-auto-preview
        (display-graphic-p) (image-type-available-p 'svg)))
 
+(defun org-pretty-math--preview-header (header)
+  "Omit slide decorations from Beamer previews, keeping the document theme."
+  ;; Even Beamer's empty page style draws a full-size canvas.  Adjust the
+  ;; actual LaTeX class (Org class names can be aliases) before hashing so
+  ;; only slide previews need new cache entries.
+  (let ((case-fold-search nil))
+    (if (string-match-p (rx bol (* blank) "\\documentclass" (* space)
+                            (? "[" (* (not (any "]"))) "]" (* space)) "{beamer}")
+                        header)
+        (concat header "\n\\AtBeginDocument{%\n"
+                "\\setbeamertemplate{background canvas}{}%\n"
+                "\\setbeamertemplate{background}{}%\n"
+                "\\setbeamertemplate{navigation symbols}{}%\n"
+                "}\n")
+      header)))
+
 (defun org-pretty-math--document-preamble ()
   "Build (HEADER COMPILER) from the current buffer, never running Babel."
   (require 'ox-latex)
@@ -56,7 +72,8 @@ Called without arguments in the source buffer.  Return nil for no template.")
       (org-export-expand-include-keyword)
       (let ((info (org-export-get-environment 'latex)))
         ;; The snippet option would omit LATEX_HEADER_EXTRA.
-        (list (substring-no-properties (org-latex-make-preamble info))
+        (list (org-pretty-math--preview-header
+               (substring-no-properties (org-latex-make-preamble info)))
               (plist-get info :latex-compiler)))))))
 
 (defun org-pretty-math--preview-context ()
