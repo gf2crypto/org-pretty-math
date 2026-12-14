@@ -12,15 +12,21 @@
        (org-mode)
        ,@body)))
 
-(ert-deftest opm-article-compatible-org-previews ()
+(ert-deftest opm-paper-export-template-selection ()
   (opm-test-with-registry
-    (let ((org-pretty-math-trusted-previews nil))
+    (let ((org-pretty-math-preview-template-function nil)
+          (buffer-file-name (expand-file-name "test.org"))
+          (choice "last"))
       (org-pretty-math-reload-commands (locate-library "org-pretty-math-user.el"))
-      (let ((check (plist-get (cdar org-pretty-math-trusted-previews) :org-cache-p)))
-        (should (funcall check "\\(\\frac{\\code{C}}{2}\\)"))
-        (dolist (command '("\\matr" "\\vect" "\\symbfit" "\\Pr"))
-          (should-not (funcall check (concat "\\(\\frac{" command "{A}}{2}\\)"))))
-        (should-not (funcall check "\\begin{equation}x=1\\end{equation}"))))))
+      (cl-letf (((symbol-function 'my/paper--read-template) (lambda () choice))
+                ((symbol-function 'my/paper--source-beamer-p) (lambda () t))
+                ((symbol-function 'my/paper--templates)
+                 (lambda (slides)
+                   (should slides)
+                   '(("default" . "default.org") ("last" . "chosen.org")))))
+        (should (equal (funcall org-pretty-math-preview-template-function) "chosen.org"))
+        (setq choice "-")
+        (should-not (funcall org-pretty-math-preview-template-function))))))
 
 (ert-deftest opm-test-profiles ()
   (opm-test-with-registry

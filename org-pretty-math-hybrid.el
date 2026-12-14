@@ -1,110 +1,151 @@
-;;; org-pretty-math-hybrid.el --- Visible previews for trusted Org files -*- lexical-binding: t; -*-
+;;; org-pretty-math-hybrid.el --- Background previews with the Org document preamble -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; A profile is an explicit grant to typeset snippets from one local file.
-;; Run stable Org's converter in a separate Emacs, one job per buffer.
-;; Only verified SVGs persist in Org's preview directory.
+;; Use Hybrid only with trusted content.  Run stable Org's converter in
+;; a separate Emacs, one job per buffer, and cache verified SVGs.
 
 ;;; Code:
 (require 'cl-lib)
 (require 'org)
 (require 'org-element)
 (require 'subr-x)
+(require 'ox)
+(eval-when-compile (require 'ox-latex))
 
 (defvar org-pretty-math-mode)
 (defvar org-pretty-math-display)
 (defvar org-pretty-math-auto-preview)
 (defcustom org-pretty-math-disk-cache t
-  "Reuse and save trusted Hybrid SVGs in `org-preview-latex-image-directory'.
+  "Reuse and save Hybrid SVGs in `org-preview-latex-image-directory'.
 When nil, only cache background previews in the current buffer."
   :group 'org-pretty-math :type 'boolean)
 
-(defvar org-pretty-math-trusted-previews nil
-  "Alist of trusted local file names and preview settings.
-Each entry has the form (FILE :header STRING :figures DIR :tikz STRING).
-DIR, relative to FILE, and the extra TikZ preamble are optional.
-Optional :org-cache-p is a predicate on unchanged source that explicitly
-allows reusing Org's own SVG despite differences in the preview preamble.
-Only set this in your own Lisp configuration.  TeX is executable code.")
+(defvar org-pretty-math-preview-template-function nil
+  "Optional function returning an extra Org template file for export.
+Called without arguments in the source buffer.  Return nil for no template.")
 
-(defvar-local org-pretty-math--preview-profile nil)
+(defvar-local org-pretty-math--preview-preamble nil)
+(defvar-local org-pretty-math--preview-refresh-time nil)
 (defvar-local org-pretty-math--preview-cache nil)
 (defvar-local org-pretty-math--preview-process nil)
 (defvar-local org-pretty-math--preview-timer nil)
 (defvar-local org-pretty-math--preview-editing nil)
 (defconst org-pretty-math--worker-file (or load-file-name buffer-file-name))
 
-(defun org-pretty-math--trusted-profile ()
-  (when (and buffer-file-name (not (file-remote-p buffer-file-name))
-             (not (file-symlink-p buffer-file-name)))
-    (cdr (assoc (expand-file-name buffer-file-name)
-                org-pretty-math-trusted-previews))))
-
 (defun org-pretty-math--preview-active-p ()
   (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid)
-       org-pretty-math-auto-preview org-pretty-math--preview-profile
-       (not (bound-and-true-p untrusted-content))
+       org-pretty-math-auto-preview
        (display-graphic-p) (image-type-available-p 'svg)))
 
-(defun org-pretty-math--preview-request (value profile)
-  "Prepare a trusted VALUE with the fixed header in PROFILE.
-Resolve a single local TikZ input only inside the configured directory."
-  (let ((header (plist-get profile :header))
-        (dir (plist-get profile :figures))
-        (case-fold-search nil))
+(defun org-pretty-math--document-preamble ()
+  "Build (HEADER COMPILER) from the current buffer, never running Babel."
+  (require 'ox-latex)
+  (org-with-wide-buffer
+   (let ((template (and org-pretty-math-preview-template-function
+                        (funcall org-pretty-math-preview-template-function)))
+         (org-export-allow-bind-keywords nil)
+         (org-export-use-babel nil)
+         (org-mode-hook nil))
+     (org-export-with-buffer-copy
+      (when template
+        (goto-char (point-max))
+        (insert "\n#+INCLUDE: \"" (expand-file-name template) "\"\n"))
+      (org-export-expand-include-keyword)
+      (let ((info (org-export-get-environment 'latex)))
+        ;; The snippet option would omit LATEX_HEADER_EXTRA.
+        (list (substring-no-properties (org-latex-make-preamble info))
+              (plist-get info :latex-compiler)))))))
+
+(defun org-pretty-math--preview-context ()
+  "Collect the preamble once on demand, including a failed lookup."
+  (or org-pretty-math--preview-preamble
+      (setq org-pretty-math--preview-preamble
+            (condition-case err (org-pretty-math--document-preamble)
+              (error
+               (message "Hybrid preamble: %s" (error-message-string err))
+               'failed)))))
+
+(defun org-pretty-math--preview-invalidate (beg end &rest _)
+  "Invalidate previews if a directive is added, changed or deleted."
+  (when org-pretty-math--preview-preamble
+    (save-match-data
+      (save-excursion
+        (let ((case-fold-search t)
+              (limit (progn (goto-char end) (line-end-position))))
+          (goto-char beg)
+          (beginning-of-line)
+          (when (re-search-forward
+                 (rx bol (* blank) "#+" (or "latex_" "setupfile:" "include:"
+                                           "language:" "startup:")) limit t)
+            (org-pretty-math--preview-clear)
+            (save-restriction (widen) (jit-lock-refontify))))))))
+
+(defun org-pretty-math--preview-source (value)
+  "Use the contents of a figure, and avoid numbering an isolated equation."
+  (let ((case-fold-search nil))
     (cond
-     ((not (and (stringp header) (not (string-empty-p header)))) nil)
-     ((and dir (string-match
-                (rx string-start (* space) "\\begin{figure}" (? "[" (* (in "!htbpH")) "]")
-                    (* space) (? "\\centering") (* space)
-                    (group (? (or "\\small" "\\footnotesize" "\\scriptsize")))
-                    (* space) "\\input{" (group (+ (in "a-zA-Z0-9_./-")) ".tikz") "}"
-                    (* space) "\\end{figure}" (* space) string-end)
-                value))
-      (let* ((size (match-string 1 value))
-             (name (match-string 2 value))
-             (base (file-name-directory buffer-file-name))
-             (root (expand-file-name dir base))
-             (file (expand-file-name name base)))
-        (when (and (not (file-name-absolute-p name))
-                   (not (member ".." (split-string name "/")))
-                   (file-in-directory-p root base)
-                   (file-in-directory-p file root)
-                   (file-regular-p file))
-          (let ((picture (with-temp-buffer
-                           (insert-file-contents file)
-                           (buffer-string))))
-            (unless (string-match-p (rx "\\" (or "input" "include" "write" "openout")) picture)
-              (list (concat header "\n" (plist-get profile :tikz))
-                    (concat size "\n" picture "\n")))))))
-     ((string-match-p (rx "\\" (or "input" "include" "write" "openout" "begin{figure}")) value)
-      nil)
-     ;; An isolated equation would otherwise acquire a spurious number 1.
+     ((string-match
+       (rx string-start (* space) "\\begin{figure}" (? "[" (* (in "!htbpH")) "]")
+           (* space) (? "\\centering") (* space)
+           (group (? (or "\\small" "\\footnotesize" "\\scriptsize")))
+           (* space) "\\input{" (group (+ (in "a-zA-Z0-9_./-")) ".tikz") "}"
+           (* space) "\\end{figure}" (* space) string-end)
+       value)
+      ;; Include the drawing itself in the cache key.
+      (let ((size (match-string 1 value))
+            (file (expand-file-name (match-string 2 value)
+                                    (and buffer-file-name (file-name-directory buffer-file-name)))))
+        (when (file-regular-p file)
+          (with-temp-buffer
+            (insert size "\n")
+            (insert-file-contents file)
+            (buffer-string)))))
      ((and (string-prefix-p "\\begin{equation}" (string-trim-left value))
            (string-suffix-p "\\end{equation}" (string-trim-right value)))
-      (list header (replace-regexp-in-string
-                    (rx "\\" (or "begin" "end") "{equation}")
-                    (lambda (s) (concat (substring s 0 -1) "*}")) value t t)))
-     (t (list header value)))))
+      (replace-regexp-in-string
+       (rx "\\" (or "begin" "end") "{equation}")
+       (lambda (s) (concat (substring s 0 -1) "*}")) value t t))
+     (t value))))
 
 (defun org-pretty-math--preview-worker ()
   "Run one Org preview job in a clean batch Emacs."
   (require 'ox-latex)
-  (let* ((temporary-file-directory default-directory)
+  (let* ((temporary-file-directory (expand-file-name default-directory))
          (user-emacs-directory default-directory)
          (line (read-string ""))
          (data (read (decode-coding-string (base64-decode-string line) 'utf-8)))
+         ;; Choose a fixed command, never interpolate a document option.
+         (engine (pcase (nth 1 data)
+                   ("xelatex" '("xelatex" "xdv" "-no-pdf"))
+                   ("lualatex" '("dvilualatex" "dvi"))
+                   ((or "latex" "pdflatex") '("latex" "dvi"))
+                   (_ (error "Unsupported LaTeX compiler"))))
          (proc (copy-tree (cdr (assq 'dvisvgm org-preview-latex-process-alist))))
+         (header (concat "\\def\\pgfsysdriver{pgfsys-dvisvgm.def}\n"
+                         (car data)
+                         "\n\\RequirePackage{color}\n"
+                         "\\ifdefined\\binom\\else\\RequirePackage{amsmath}\\fi\n"
+                         "\\AtBeginDocument{\\pagestyle{empty}\\thispagestyle{empty}}\n"))
+         ;; Run TeX where the source lives, including for ./ and ../ inputs.
+         ;; Org generates a simple basename in the private job directory.
+         (compile-tex
+          (lambda (name)
+            (let ((input (expand-file-name name))
+                  (default-directory (or (nth 4 data) default-directory)))
+              (unless (zerop (apply #'call-process (car engine) nil nil nil
+                                    "-no-shell-escape" "-halt-on-error" "-interaction=nonstopmode"
+                                    (concat "-output-directory=" temporary-file-directory)
+                                    (append (cddr engine) (list input))))
+                (error "LaTeX preview failed")))))
          (org-preview-latex-process-alist
-          (list (cons 'dvisvgm (org-combine-plists
-                                 proc (list :latex-header (nth 0 data)
-                                            :latex-compiler
-                                            '("latex -no-shell-escape -halt-on-error -interaction nonstopmode -output-directory %o %f")))))))
-    ;; Colors already came from the graphical frame.  A second conversion
-    ;; here would quantize them to the batch terminal's palette.
+          (list (cons 'dvisvgm
+                      (org-combine-plists
+                       proc (list :latex-header header :programs (list (car engine) "dvisvgm")
+                                  :image-input-type (cadr engine)
+                                  :latex-compiler compile-tex))))))
     (cl-letf (((symbol-function 'org-latex-color-format) #'identity))
-      (org-create-formula-image (nth 1 data) (expand-file-name "preview.svg")
-                                (nth 2 data) t 'dvisvgm))))
+      (org-create-formula-image (nth 2 data) (expand-file-name "preview.svg")
+                                (nth 3 data) t 'dvisvgm))))
 
 (defun org-pretty-math--preview-options ()
   (let ((fg (plist-get org-format-latex-options :foreground))
@@ -171,31 +212,6 @@ Resolve a single local TikZ input only inside the configured directory."
     (expand-file-name org-preview-latex-image-directory
                       (file-name-directory buffer-file-name))))
 
-(defun org-pretty-math--org-preview-file (dir value)
-  "Return the native SVG file name for VALUE at point in DIR.
-Stable Org has no separate lookup API.  Mirror the forbuffer branch of
-`org-format-latex' without creating directories, overlays or TeX jobs."
-  (let ((proc (cdr (assq org-preview-latex-default-process
-                         org-preview-latex-process-alist))))
-    (when (and (equal (plist-get proc :image-output-type) "svg")
-               (not (plist-get proc :latex-header))
-               (when-let* ((compatible (plist-get org-pretty-math--preview-profile :org-cache-p)))
-                 (funcall compatible value)))
-      (let* ((colors
-              (mapcar (lambda (attr)
-                        (pcase (plist-get org-format-latex-options attr)
-                          ('auto (face-attribute (face-at-point) attr nil 'default))
-                          ('default (face-attribute 'default attr nil))
-                          (other other)))
-                      '(:foreground :background)))
-             (hash (sha1 (prin1-to-string
-                          (append (list org-format-latex-header
-                                        org-latex-default-packages-alist
-                                        org-latex-packages-alist
-                                        org-format-latex-options 'forbuffer value)
-                                  colors)))))
-        (expand-file-name (concat "org-ltximg_" hash ".svg") dir)))))
-
 (defun org-pretty-math--save-svg (file bytes)
   "Publish BYTES atomically.  A read-only cache must not prevent display."
   (when (and file org-pretty-math-disk-cache)
@@ -236,6 +252,9 @@ Stable Org has no separate lookup API.  Mirror the forbuffer branch of
     (and file
          (condition-case nil
              (and (file-regular-p file) (not (file-symlink-p file))
+                  (or (not org-pretty-math--preview-refresh-time)
+                      (time-less-p org-pretty-math--preview-refresh-time
+                                   (file-attribute-modification-time (file-attributes file))))
                   (org-pretty-math--preview-ready ov key file))
            (error nil)))))
 
@@ -291,30 +310,32 @@ Stable Org has no separate lookup API.  Mirror the forbuffer branch of
        (unless org-pretty-math--preview-process (delete-directory dir t))
        (signal (car err) (cdr err))))))
 
+(defun org-pretty-math--preview-base ()
+  "Resolve relative TeX inputs from the local document directory."
+  (let ((dir (if buffer-file-name (file-name-directory buffer-file-name)
+               default-directory)))
+    (unless (file-remote-p dir) (expand-file-name dir))))
+
 (defun org-pretty-math--preview-start (ov)
   "Restore OV immediately or queue it behind the single running job."
   (when (and (org-pretty-math--preview-active-p)
-             (equal org-pretty-math--preview-profile (org-pretty-math--trusted-profile))
              (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending)
              (not (org-pretty-math--preview-at-point-p ov)))
-    (let* ((source (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)))
-           (request (org-pretty-math--preview-request source org-pretty-math--preview-profile)))
-      (if (not request)
+    (let* ((context (org-pretty-math--preview-context))
+           (source (org-pretty-math--preview-source
+                    (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)))))
+      (if (or (eq context 'failed) (not source))
           (overlay-put ov 'org-pretty-math-hybrid 'failed)
         (let* ((print-length nil) (print-level nil)
                (payload (encode-coding-string
-                         (prin1-to-string (append request (list (org-pretty-math--preview-options))))
+                         (prin1-to-string
+                          (append context (list source (org-pretty-math--preview-options)
+                                                (org-pretty-math--preview-base))))
                          'utf-8))
-               ;; Bump the prefix when changing the worker's rendering pipeline.
-               (key (secure-hash 'sha256 (concat "opm-dvisvgm-1:" payload)))
+               (key (secure-hash 'sha256 (concat "opm-dvisvgm-2:" payload)))
                (dir (org-pretty-math--preview-directory))
                (file (and dir (expand-file-name (concat "org-pretty-math_" key ".svg") dir))))
           (or (org-pretty-math--preview-restore ov key file)
-              (and dir (equal source (cadr request))
-                   (when-let* ((native (save-excursion
-                                         (goto-char (overlay-start ov))
-                                         (org-pretty-math--org-preview-file dir source))))
-                     (org-pretty-math--preview-restore ov native native)))
               org-pretty-math--preview-process
               (org-pretty-math--preview-launch ov key payload file)))))))
 
@@ -372,12 +393,26 @@ Stable Org has no separate lookup API.  Mirror the forbuffer branch of
       (overlay-put ov 'display nil))))
 
 (defun org-pretty-math--preview-clear ()
+  (setq org-pretty-math--preview-preamble nil)
   (remove-hook 'window-size-change-functions #'org-pretty-math--preview-resize t)
   (when org-pretty-math--preview-timer (cancel-timer org-pretty-math--preview-timer))
   (setq org-pretty-math--preview-timer nil org-pretty-math--preview-editing nil)
   (save-restriction
     (widen)
     (remove-overlays (point-min) (point-max) 'org-pretty-math-owned t)))
+
+;;;###autoload
+(defun org-pretty-math-refresh-previews ()
+  "Reread the document preamble and bypass old SVGs after external edits."
+  (interactive)
+  (unless (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid))
+    (user-error "Select Hybrid first"))
+  (org-pretty-math--preview-clear)
+  (setq org-pretty-math--preview-refresh-time (current-time))
+  (clrhash org-pretty-math--preview-cache)
+  (save-restriction
+    (widen)
+    (jit-lock-refontify)))
 
 (provide 'org-pretty-math-hybrid)
 ;;; org-pretty-math-hybrid.el ends here

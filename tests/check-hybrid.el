@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 ;; Run explicitly in a separate graphical Emacs.  This test forces visible
-;; and off-screen previews of an already trusted local file.  It invokes TeX
+;; and off-screen previews of a local file you trust.  It invokes TeX
 ;; and may take several minutes.  Only aggregate counts are reported.
 
 ;;; Code:
@@ -61,7 +61,7 @@
       (org-mode)
       (insert-file-contents file)
       (setq-local buffer-file-name (expand-file-name file))
-      (unless (org-pretty-math--trusted-profile) (user-error "No trusted profile"))
+      (setq-local default-directory (file-name-directory buffer-file-name))
       (goto-char (point-max))
       (let ((tick (buffer-chars-modified-tick))
             (rows (opm-check-hybrid--rows))

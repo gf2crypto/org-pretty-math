@@ -4,40 +4,21 @@
 (require 'org-pretty-math-registry)
 (require 'org-pretty-math-hybrid)
 
-(defun org-pretty-math-user--article-org-cache-p (value)
-  "Allow Org's inline previews when the two preambles agree."
-  (let ((case-fold-search nil))
-    (and (string-match-p (rx string-start (or "\\(" "\\[" "$")) value)
-         ;; Org's header uses upright bold and redefines probability.
-         (not (string-match-p (rx "\\" (or "matr" "vect" "symbfit" "Pr")
-                                  (not (in "a-zA-Z"))) value)))))
+(declare-function my/paper--templates "paper-export" (beamer))
+(declare-function my/paper--source-beamer-p "paper-export" ())
+(declare-function my/paper--read-template "paper-export" (&optional ask))
 
-;; Only this explicitly trusted article uses automatic background TeX.
-;; The image preamble is independent of the export template.
-(when load-file-name
-  (let ((article (expand-file-name "../paper-d-codes/d-codes.org"
-                                   (file-name-directory load-file-name))))
-    (setf (alist-get article org-pretty-math-trusted-previews nil nil #'equal)
-          (list :header
-                (string-join
-                 '("\\documentclass{article}"
-                   "\\usepackage[T2A,T1]{fontenc}"
-                   "\\usepackage[utf8]{inputenc}"
-                   "\\usepackage[english,russian]{babel}"
-                   "\\usepackage{mathtools,amssymb,xcolor}"
-                   "\\pagestyle{empty}"
-                   "\\setcounter{MaxMatrixCols}{40}"
-                   "\\newcommand{\\vect}[1]{\\boldsymbol{#1}}"
-                   "\\newcommand{\\matr}[1]{\\boldsymbol{#1}}"
-                   "\\newcommand{\\code}[1]{\\mathcal{#1}}"
-                   "\\newcommand{\\elt}[1]{\\mathrm{#1}}"
-                   "\\newcommand{\\str}[1]{\\mathrm{#1}}") "\n")
-                :org-cache-p #'org-pretty-math-user--article-org-cache-p
-                :figures "figures"
-                ;; Emit SVG paths directly, even without Ghostscript.
-                :tikz (concat "\\def\\pgfsysdriver{pgfsys-dvisvgm.def}\n"
-                              "\\usepackage{tikz}\n"
-                              "\\usetikzlibrary{arrows.meta,positioning,babel}")))))
+(defun org-pretty-math-user--paper-template ()
+  "Use the same template as F9 without prompting or exporting."
+  (when (and buffer-file-name (not (file-remote-p buffer-file-name))
+             (fboundp 'my/paper--read-template)
+             (not (equal (file-name-nondirectory (directory-file-name default-directory))
+                         "build")))
+    (let ((name (my/paper--read-template)))
+      (unless (equal name "-")
+        (cdr (assoc name (my/paper--templates (my/paper--source-beamer-p))))))))
+
+(setq org-pretty-math-preview-template-function #'org-pretty-math-user--paper-template)
 
 (org-pretty-math-register-macro "\\vect" 1 "\\symbfit{#1}")
 (org-pretty-math-register-macro "\\matr" 1 "\\symbfit{#1}")

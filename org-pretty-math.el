@@ -20,9 +20,6 @@
 (defvar-local org-pretty-math-display 'pretty)
 (defvar-local org-pretty-math--cache nil)
 (defvar-local org-pretty-math--current nil)
-(defvar-local org-pretty-math--preview-candidates nil)
-(defvar-local org-pretty-math--image-timer nil)
-(defvar-local org-pretty-math--images nil)
 (defvar-local org-pretty-math--pending nil)
 (defvar-local org-pretty-math--resume-timer nil)
 
@@ -37,13 +34,13 @@
   :group 'org-pretty-math :type 'boolean)
 
 (defcustom org-pretty-math-auto-preview t
-  "Allow active org-fragtog to preview complex formulas in Hybrid.
+  "Allow Hybrid to run LaTeX for complex or unsupported formulas.
 Leave this off when editing untrusted documents."
   :group 'org-pretty-math :type 'boolean)
 
 (defcustom org-pretty-math-complex-regexp
   (rx (or "\n" (seq "\\" (or "begin" "frac" "tfrac" "dfrac" "sfrac"
-                             "substack" "underbrace" "xrightarrow" "limits") word-end)))
+                             "binom" "tbinom" "dbinom" "substack" "underbrace" "xrightarrow" "limits") word-end)))
   "Pattern identifying fragments to leave to Org in Hybrid.
 Org LaTeX environments are always complex."
   :group 'org-pretty-math :type 'regexp)
@@ -66,26 +63,24 @@ Org LaTeX environments are always complex."
   "Return (END BODY) for a complete one-line formula starting at BEG."
   (let* ((item (org-element-context))
          (value (org-element-property :value item)))
-    (when (and org-pretty-math--preview-profile value
-               (or (and (eq (org-element-type item) 'latex-environment)
-                        (= beg (org-element-property :post-affiliated item)))
-                   (and (eq (org-element-type item) 'latex-fragment)
-                        (= beg (org-element-property :begin item))
-                        (org-pretty-math--complex-p value))))
+    (cond
+     ((and (eq (org-element-type item) 'latex-environment)
+           (= beg (org-element-property :post-affiliated item)))
       ;; Keep affiliated #+NAME and #+CAPTION keywords outside the image.
-      (org-pretty-math--preview-offer beg (+ beg (length (string-trim-right value)))))
-    (when (and (eq (org-element-type item) 'latex-fragment)
-               (= beg (org-element-property :begin item))
-               value (string-match-p (rx string-start (or "\\(" "\\[" "$")) value)
-               (<= (length value) 4100)
-               (not (org-pretty-math--complex-p value))
-               (not (string-match-p "\n" value)))
-      (let* ((end (- (org-element-property :end item)
-                     (org-element-property :post-blank item)))
-             (n (if (and (string-prefix-p "$" value)
-                         (not (string-prefix-p "$$" value))) 1 2)))
+      (org-pretty-math--preview-offer beg (+ beg (length (string-trim-right value))))
+      nil)
+     ((and (eq (org-element-type item) 'latex-fragment)
+           (= beg (org-element-property :begin item))
+           value (string-match-p (rx string-start (or "\\(" "\\[" "$")) value))
+      (let ((end (- (org-element-property :end item)
+                    (org-element-property :post-blank item)))
+            (n (if (and (string-prefix-p "$" value)
+                        (not (string-prefix-p "$$" value))) 1 2)))
         (when (and (= (- end beg) (length value)) (> (length value) (* 2 n)))
-          (list end (substring-no-properties value n (- n))))))))
+          (if (or (> (length value) 4100) (string-match-p "\n" value)
+                  (org-pretty-math--complex-p value))
+              (progn (org-pretty-math--preview-offer beg end) nil)
+            (list end (substring-no-properties value n (- n))))))))))
 
 (defun org-pretty-math--center (ov)
   "Align OV relative to each window, without padding its display string."
@@ -111,19 +106,20 @@ Org LaTeX environments are always complex."
   (unless (or (invisible-p beg)
               (cl-some (lambda (ov) (overlay-get ov 'display))
                        (overlays-in beg end)))
-    (when-let* ((tree (org-pretty-math--parse-cached body))
-                (text (org-pretty-math--render tree (display-graphic-p)))
-                ((not (string-empty-p text))))
-      (let ((ov (make-overlay beg end nil t nil)))
-        (overlay-put ov 'org-pretty-math t)
-        (overlay-put ov 'evaporate t)
-        (overlay-put ov 'display text)
-        (when (and org-pretty-math-center-display (display-graphic-p)
-                   (save-excursion
-                     (goto-char beg)
-                     (and (bolp) (looking-at-p (rx (or "\\[" "$$")))
-                          (progn (goto-char end) (looking-at-p "[ \t]*$")))))
-          (org-pretty-math--center ov))))))
+    (if-let* ((tree (org-pretty-math--parse-cached body))
+              (text (org-pretty-math--render tree (display-graphic-p)))
+              ((not (string-empty-p text))))
+        (let ((ov (make-overlay beg end nil t nil)))
+          (overlay-put ov 'org-pretty-math t)
+          (overlay-put ov 'evaporate t)
+          (overlay-put ov 'display text)
+          (when (and org-pretty-math-center-display (display-graphic-p)
+                     (save-excursion
+                       (goto-char beg)
+                       (and (bolp) (looking-at-p (rx (or "\\[" "$$")))
+                            (progn (goto-char end) (looking-at-p "[ \t]*$")))))
+            (org-pretty-math--center ov)))
+      (org-pretty-math--preview-offer beg end))))
 
 (defun org-pretty-math--schedule ()
   (when (and org-pretty-math--pending (not org-pretty-math--resume-timer))
@@ -160,7 +156,7 @@ Org LaTeX environments are always complex."
           (goto-char start)
           (unless continuing (beginning-of-line))
           (while (re-search-forward
-                  (if (and (eq org-pretty-math-display 'hybrid) org-pretty-math--preview-profile)
+                  (if (eq org-pretty-math-display 'hybrid)
                       (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
                     (rx (or "\\(" "\\[" "$")))
                   end t)
@@ -197,7 +193,7 @@ Org LaTeX environments are always complex."
 
 (defun org-pretty-math--move ()
   "Reveal the fragment at point and restore the one just left."
-  (when (and (eq org-pretty-math-display 'hybrid) org-pretty-math--preview-profile)
+  (when (eq org-pretty-math-display 'hybrid)
     (org-pretty-math--preview-move))
   (when (memq org-pretty-math-display '(pretty hybrid))
     (let ((old org-pretty-math--current))
@@ -227,94 +223,22 @@ Org LaTeX environments are always complex."
                 (cons (car old) (+ (cdr old) (- end beg old-length))))))
       (jit-lock-refontify from to))))
 
-(defun org-pretty-math--image-at (pos)
-  (cl-find-if (lambda (ov) (eq (overlay-get ov 'org-overlay-type) 'org-latex-overlay))
-              (overlays-at pos)))
-
-(defun org-pretty-math--image-colors ()
-  (list (face-foreground 'default nil t) (face-background 'default nil t)
-        (face-foreground 'org-latex-and-related nil t)))
-
-(defun org-pretty-math--record-images ()
-  ;; Only record images just supplied by org-fragtog, never pre-existing ones.
-  (dolist (pos org-pretty-math--preview-candidates)
-    (when-let* (((<= (point-min) pos (point-max)))
-                (ov (org-pretty-math--image-at pos)))
-      (puthash ov (org-pretty-math--image-colors) org-pretty-math--images)))
-  (setq org-pretty-math--preview-candidates nil))
-
-(defun org-pretty-math--queue-images (&rest _)
-  (when (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid)
-             org-pretty-math-auto-preview (bound-and-true-p org-fragtog-mode)
-             org-pretty-math--images (> (hash-table-count org-pretty-math--images) 0)
-             (not org-pretty-math--image-timer))
-    (setq org-pretty-math--image-timer
-          (run-with-idle-timer 0.3 nil #'org-pretty-math--update-image (current-buffer)))))
-
-(defun org-pretty-math--update-image (buffer)
-  "Refresh at most one visible, outdated Hybrid image in BUFFER."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (setq org-pretty-math--image-timer nil)
-      (when (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid)
-                 org-pretty-math-auto-preview (bound-and-true-p org-fragtog-mode))
-        (catch 'done
-          (dolist (window (get-buffer-window-list nil nil 'visible))
-            (with-selected-window window
-              (let ((colors (org-pretty-math--image-colors)))
-                (dolist (ov (overlays-in (window-start) (window-end nil t)))
-                  (when-let* ((previous (gethash ov org-pretty-math--images))
-                              ((not (equal previous colors)))
-                              (pos (overlay-start ov))
-                              ((not (or (invisible-p pos)
-                                        (and (<= pos (point)) (< (point) (overlay-end ov)))))))
-                    (remhash ov org-pretty-math--images)
-                    (save-excursion
-                      (goto-char pos)
-                      (let ((mark-active nil))
-                        (when (memq (org-element-type (org-element-context))
-                                    '(latex-fragment latex-environment))
-                          (delete-overlay ov)
-                          (org-latex-preview)
-                          (when-let* ((new (org-pretty-math--image-at pos)))
-                            (puthash new colors org-pretty-math--images)))))
-                    (org-pretty-math--queue-images)
-                    (throw 'done t)))))))))))
-
 (defun org-pretty-math--theme-updated (&rest _)
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
-      (when org-pretty-math-mode
-        (org-pretty-math--queue-images)
-        (when (and org-pretty-math--preview-profile (eq org-pretty-math-display 'hybrid))
-          (org-pretty-math--preview-clear)
-          (jit-lock-refontify))))))
+      (when (and org-pretty-math-mode (eq org-pretty-math-display 'hybrid))
+        (org-pretty-math--preview-clear)
+        (jit-lock-refontify)))))
 
 (add-hook 'enable-theme-functions #'org-pretty-math--theme-updated)
 (add-hook 'disable-theme-functions #'org-pretty-math--theme-updated)
 
 (defun org-pretty-math--ignore-preview ()
-  "Let org-fragtog handle only complex fragments in Hybrid.
-Use point here because org-fragtog also checks the previous position."
-  (and org-pretty-math-mode
-       (or (not (eq org-pretty-math-display 'hybrid))
-           (not org-pretty-math-auto-preview)
-           org-pretty-math--preview-profile
-           (save-match-data
-             (let* ((item (org-element-context))
-                    (complex (pcase (org-element-type item)
-                               ('latex-environment t)
-                               ('latex-fragment
-                                (org-pretty-math--complex-p
-                                 (org-element-property :value item))))))
-               (when complex
-                 (let ((pos (org-element-property :begin item)))
-                   (unless (org-pretty-math--image-at pos)
-                     (cl-pushnew pos org-pretty-math--preview-candidates))))
-               (not complex))))))
+  "Avoid a second, synchronous org-fragtog job with a different header."
+  org-pretty-math-mode)
 
 (defun org-pretty-math--clear ()
-  (when org-pretty-math--preview-profile (org-pretty-math--preview-clear))
+  (org-pretty-math--preview-clear)
   (when org-pretty-math--resume-timer (cancel-timer org-pretty-math--resume-timer))
   (setq org-pretty-math--pending nil org-pretty-math--resume-timer nil)
   (setq org-pretty-math--current nil)
@@ -324,7 +248,6 @@ Use point here because org-fragtog also checks the previous position."
 
 (defun org-pretty-math--refresh ()
   (org-pretty-math--clear)
-  (setq org-pretty-math--preview-profile (org-pretty-math--trusted-profile))
   (when (memq org-pretty-math-display '(pretty hybrid))
     (jit-lock-refontify)
     (org-pretty-math--fontify (point) (point))))
@@ -355,11 +278,8 @@ Use point here because org-fragtog also checks the previous position."
   (remove-hook 'text-scale-mode-hook #'org-pretty-math--recenter t)
   (remove-hook 'window-scroll-functions #'org-pretty-math--preview-schedule t)
   (remove-hook 'org-cycle-hook #'org-pretty-math--cycle t)
-  (when org-pretty-math--image-timer (cancel-timer org-pretty-math--image-timer))
-  (setq org-pretty-math--image-timer nil org-pretty-math--images nil
-        org-pretty-math--preview-candidates nil)
-  (remove-hook 'window-scroll-functions #'org-pretty-math--queue-images t)
-  (remove-hook 'post-command-hook #'org-pretty-math--record-images t)
+  (remove-hook 'before-change-functions #'org-pretty-math--preview-invalidate t)
+  (remove-hook 'after-change-functions #'org-pretty-math--preview-invalidate t)
   (remove-hook 'org-pretty-math--profile-changed-hook #'org-pretty-math--reset-notation t)
   (remove-hook 'post-command-hook #'org-pretty-math--move t)
   (remove-hook 'after-change-functions #'org-pretty-math--change t)
@@ -367,7 +287,7 @@ Use point here because org-fragtog also checks the previous position."
   (remove-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview t)
   (jit-lock-unregister #'org-pretty-math--fontify)
   (org-pretty-math--clear)
-  (setq org-pretty-math--cache nil org-pretty-math--preview-profile nil
+  (setq org-pretty-math--cache nil
         org-pretty-math--preview-cache nil))
 
 ;;;###autoload
@@ -383,11 +303,9 @@ Use point here because org-fragtog also checks the previous position."
     (setq org-pretty-math--preview-cache (make-hash-table :test #'equal))
     (add-hook 'text-scale-mode-hook #'org-pretty-math--recenter nil t)
     (add-hook 'window-scroll-functions #'org-pretty-math--preview-schedule nil t)
-    (unless org-pretty-math--images
-      (setq org-pretty-math--images (make-hash-table :test #'eq :weakness 'key)))
-    (add-hook 'window-scroll-functions #'org-pretty-math--queue-images nil t)
+    (add-hook 'before-change-functions #'org-pretty-math--preview-invalidate nil t)
+    (add-hook 'after-change-functions #'org-pretty-math--preview-invalidate nil t)
     (add-hook 'org-cycle-hook #'org-pretty-math--cycle nil t)
-    (add-hook 'post-command-hook #'org-pretty-math--record-images 90 t)
     (add-hook 'org-pretty-math--profile-changed-hook #'org-pretty-math--reset-notation nil t)
     (add-hook 'org-fragtog-ignore-predicates #'org-pretty-math--ignore-preview nil t)
     (add-hook 'post-command-hook #'org-pretty-math--move nil t)

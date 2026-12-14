@@ -1,4 +1,4 @@
-;;; hybrid-test.el --- Check trusted preview lifecycle -*- lexical-binding: t; -*-
+;;; hybrid-test.el --- Check document preview lifecycle -*- lexical-binding: t; -*-
 
 (require 'math-test)
 (require 'check-hybrid)
@@ -14,7 +14,7 @@
      (insert "A \\(x\\) B \\(\\frac{a}{b}\\) C.\n\n#+name: eq-test\n"
              "\\begin{equation}\nx=1\n\\end{equation}\n\nD\n")
      (let* ((buffer-file-name (expand-file-name "test.org"))
-            (org-pretty-math-trusted-previews (list (list buffer-file-name :header "test")))
+            (org-pretty-math-preview-template-function nil)
             (org-pretty-math-time-budget nil)
             (org-pretty-math-auto-preview t))
        (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
@@ -23,12 +23,8 @@
                  ((symbol-function 'org-pretty-math--preview-schedule) #'ignore))
          (unwind-protect (progn ,@body) (org-pretty-math-mode -1))))))
 
-(ert-deftest opm-hybrid-trusted-only ()
+(ert-deftest opm-hybrid-mode-boundaries ()
   (opm-test-preview-buffer
-    (let ((org-pretty-math-trusted-previews nil))
-      (org-pretty-math-set-display 'hybrid)
-      (org-pretty-math--fontify 1 (point-max))
-      (should-not (opm-test-images)))
     (let ((org-pretty-math-auto-preview nil))
       (org-pretty-math-set-display 'hybrid)
       (org-pretty-math--fontify 1 (point-max))
@@ -107,34 +103,52 @@
         (org-pretty-math-set-display 'pretty)
         (should-not (memq #'org-pretty-math--preview-resize window-size-change-functions))))))
 
-(ert-deftest opm-hybrid-input-scope ()
+(ert-deftest opm-hybrid-document-figure ()
   (let* ((dir (make-temp-file (expand-file-name ".opm-test-" default-directory) t))
          (buffer-file-name (expand-file-name "a.org" dir))
-         (profile '(:header "main" :figures "figures" :tikz "extra"))
-         (file (expand-file-name "figures/a.tikz" dir)))
+         (file (expand-file-name "figures/a.tikz" dir))
+         (source "\\begin{figure}[!htbp]\n\\centering\\small\\input{figures/a.tikz}\n\\end{figure}"))
     (unwind-protect
         (progn
+          (should-not (org-pretty-math--preview-source source))
           (make-directory (file-name-directory file))
           (with-temp-file file (insert "\\begin{tikzpicture}\\end{tikzpicture}"))
-          (should (equal (org-pretty-math--preview-request
-                          "\\begin{figure}[!htbp]\n\\centering\\small\\input{figures/a.tikz}\n\\end{figure}"
-                          profile)
-                         '("main\nextra" "\\small\n\\begin{tikzpicture}\\end{tikzpicture}\n")))
-          (dolist (bad '("\\input{figures/a.tikz}"
-                         "\\begin{figure}\\input{figures/../a.tikz}\\end{figure}"
-                         "\\begin{figure}\\input{missing.tikz}\\end{figure}"
-                         "\\begin{figure}\\input{figures/a.tikz}\\input{figures/a.tikz}\\end{figure}"))
-            (should-not (org-pretty-math--preview-request bad profile)))
-          (with-temp-file file (insert "\\input{other}"))
-          (should-not (org-pretty-math--preview-request
-                       "\\begin{figure}\\input{figures/a.tikz}\\end{figure}" profile)))
+          (should (equal (org-pretty-math--preview-source source)
+                         "\\small\n\\begin{tikzpicture}\\end{tikzpicture}")))
       (delete-directory dir t))))
 
 (ert-deftest opm-hybrid-no-export-number ()
   (let ((source "\\begin{equation}\nx=1\n\\end{equation}"))
-    (should (equal (org-pretty-math--preview-request source '(:header "main"))
-                   '("main" "\\begin{equation*}\nx=1\n\\end{equation*}")))
+    (should (equal (org-pretty-math--preview-source source)
+                   "\\begin{equation*}\nx=1\n\\end{equation*}"))
     (should-not (string-search "*" source))))
+
+(ert-deftest opm-hybrid-fallback-for-entire-expression ()
+  (opm-test-preview-buffer
+    (setq buffer-file-name nil)
+    (erase-buffer)
+    (insert "A \\(x+\\unknown{z}\\) B \\(x^\\) C \\(\\binom{n}{2}\\) "
+            "\\(\\tbinom n2\\) \\(\\dbinom{n}{2}\\) \\(x\\).\n"
+            "#+begin_src text\n\\(\\secret\\)\n#+end_src\n")
+    (org-pretty-math-set-display 'hybrid)
+    (dotimes (_ 2) (org-pretty-math--fontify 1 (point-max)))
+    (should (= (length (opm-test-images)) 5))
+    (should (equal (opm-test-strings) '("x")))
+    (goto-char 1)
+    (search-forward "unknown")
+    (let ((ov (car (overlays-at (point)))))
+      (should (equal (buffer-substring (overlay-start ov) (overlay-end ov))
+                     "\\(x+\\unknown{z}\\)")))
+    (org-pretty-math-set-display 'pretty)
+    (org-pretty-math--fontify 1 (point-max))
+    (should-not (opm-test-images))))
+
+(ert-deftest opm-hybrid-render-failure ()
+  (opm-test-preview-buffer
+    (cl-letf (((symbol-function 'org-pretty-math--render) #'ignore))
+      (org-pretty-math-set-display 'hybrid)
+      (org-pretty-math--fontify 1 (point-max))
+      (should (= (length (opm-test-images)) 3)))))
 
 (ert-deftest opm-hybrid-audit-excludes-captions-and-code ()
   (with-temp-buffer
@@ -171,37 +185,70 @@
   (org-pretty-math--fontify 1 (point-max))
   (cl-find-if (lambda (ov) (< (overlay-start ov) 12)) (opm-test-images)))
 
-(ert-deftest opm-hybrid-native-cache ()
+(ert-deftest opm-hybrid-export-preamble ()
+  (opm-test-with-cache
+    (with-temp-file "setup.org"
+      (insert "#+LATEX_HEADER: \\newcommand{\\setupOnly}{2}\n"))
+    (with-temp-file "extra.org"
+      (insert "#+LATEX_HEADER_EXTRA: \\newcommand{\\included}{3}\n"))
+    (with-temp-file "template.org"
+      (insert "#+LATEX_CLASS: special\n#+LATEX_CLASS_OPTIONS: [12pt]\n"
+              "#+LATEX_COMPILER: xelatex\n#+LATEX_HEADER_EXTRA: \\newcommand{\\templateOnly}{4}\n"))
+    (with-temp-buffer
+      (org-mode)
+      (insert "#+SETUPFILE: setup.org\n#+INCLUDE: \"extra.org\"\n"
+              "#+LATEX_HEADER: \\newcommand{\\sourceOnly}{1}\n"
+              "#+begin_src emacs-lisp\n(error \"Do not evaluate\")\n#+end_src\n"
+              "\n\\(\\sourceOnly\\)\n")
+      (setq-local org-latex-classes
+                  '(("special" "\\documentclass{article}\n\\newcommand{\\classOnly}{0}")))
+      (let ((org-pretty-math-preview-template-function (lambda () "template.org"))
+            (org-format-latex-header "WRONG")
+            (tick (buffer-chars-modified-tick)))
+        (save-restriction
+          (narrow-to-region (1- (point-max)) (point-max))
+          (pcase-let ((`(,header ,engine) (org-pretty-math--document-preamble)))
+            (should (equal engine "xelatex"))
+            (dolist (part '("\\documentclass[12pt]{article}" "\\classOnly" "\\setupOnly"
+                            "\\included" "\\templateOnly" "\\sourceOnly"))
+              (should (string-search part header)))
+            (should-not (string-search "WRONG" header))))
+        (should (= tick (buffer-chars-modified-tick)))))))
+
+(ert-deftest opm-hybrid-keep-context-until-directive-change ()
+  (opm-test-preview-buffer
+    (org-pretty-math-set-display 'hybrid)
+    (let ((first (org-pretty-math--preview-context)))
+      (should (consp first))
+      (insert "Plain edit.\n")
+      (should (eq first (org-pretty-math--preview-context)))
+      (let ((start (point)))
+        (insert "#+LATEX_HEADER_EXTRA: \\newcommand{\\foo}{B}\n")
+        (should-not org-pretty-math--preview-preamble)
+        (should (string-search "\\foo" (car (org-pretty-math--preview-context))))
+        (delete-region start (point))
+        (should-not org-pretty-math--preview-preamble)
+        (should (equal first (org-pretty-math--preview-context)))))))
+
+(ert-deftest opm-hybrid-refresh-external-files ()
   (opm-test-with-cache
     (opm-test-preview-buffer
-      (let (native)
-        ;; Obtain a reference path from the installed Org, without running TeX.
-        (cl-letf (((symbol-function 'org-create-formula-image)
-                   (lambda (value path &rest _)
-                     (when (string-search "frac" value)
-                       (setq native path)
-                       (with-temp-file path (insert opm-test-svg)))))
-                  ((symbol-function 'org--make-preview-overlay) #'ignore))
-          (org--latex-preview-region 1 (point-max)))
-        (should (file-exists-p native))
-        (setcdr (car org-pretty-math-trusted-previews)
-                (list :header "test" :org-cache-p #'always))
-        (let ((ov (opm-test-fraction))
-              (org-pretty-math--preview-process 'busy))
+      (let ((file (expand-file-name "old.svg"))
+            (ov (opm-test-fraction))
+            (calls 0))
+        (with-temp-file file (insert opm-test-svg))
+        (set-file-times file (time-subtract (current-time) 60))
+        (should (org-pretty-math--preview-restore ov "key" file))
+        (should (consp (org-pretty-math--preview-context)))
+        (org-pretty-math-refresh-previews)
+        (should-not (overlay-buffer ov))
+        (should-not org-pretty-math--preview-preamble)
+        (setq ov (opm-test-fraction))
+        (should-not (org-pretty-math--preview-restore ov "key" file))
+        (cl-letf (((symbol-function 'org-pretty-math--preview-launch)
+                   (lambda (&rest _) (cl-incf calls))))
           (org-pretty-math--preview-start ov)
-          (should (eq (overlay-get ov 'org-pretty-math-hybrid) 'ready))
-          (should (gethash native org-pretty-math--preview-cache))
-          (should (= (length (directory-files "images" nil "svg$")) 1))
-          (let ((org-format-latex-header "changed"))
-            (overlay-put ov 'org-pretty-math-hybrid 'pending)
-            (org-pretty-math--preview-start ov)
-            (should (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending)))
-          (with-temp-file native (insert "<svg><path/>"))
-          (clrhash org-pretty-math--preview-cache)
-          (org-pretty-math--preview-start ov)
-          (should (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending))
-          (should (equal (with-temp-buffer (insert-file-contents native) (buffer-string))
-                         "<svg><path/>")))))))
+          (should (= calls 1)))))))
 
 (ert-deftest opm-hybrid-cache-reopen-and-repair ()
   (opm-test-with-cache
@@ -230,7 +277,7 @@
           (let ((org-format-latex-options '(:foreground "black" :background "white" :scale 2)))
             (org-pretty-math--preview-start (opm-test-fraction))
             (should (= jobs 3)))
-          (setcdr (car org-pretty-math-trusted-previews) '(:header "changed"))
+          (insert "#+LATEX_HEADER: \\newcommand{\\changed}{1}\n")
           (org-pretty-math--preview-start (opm-test-fraction))
           (should (= jobs 4)))
         (let ((org-pretty-math-disk-cache nil))
