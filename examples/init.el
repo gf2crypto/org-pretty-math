@@ -9,13 +9,24 @@
   (require 'org-pretty-math-appearance)
   (org-pretty-math-reload-commands (expand-file-name "org-pretty-math-user.el" root)))
 
+(defcustom org-pretty-math-default-display 'hybrid
+  "Math display selected by `my/org-pretty-math-setup'.
+Hybrid can run LaTeX automatically.  Use it only with trusted documents."
+  :group 'org-pretty-math
+  :type '(choice (const hybrid) (const pretty) (const source)))
+
+(defcustom org-pretty-math-default-profile 'minimal
+  "Initial typography profile selected by `my/org-pretty-math-setup'."
+  :group 'org-pretty-math-typography
+  :type '(choice (const minimal) (const classic) (const paper) (const book)
+                 (symbol :tag "User profile")))
+
 (defun my/org-pretty-math-setup ()
-  "Use Hybrid in all Org buffers.  Only open trusted documents with this setup.
-Keep an active typography profile, starting new buffers in Minimal."
+  "Apply the configured math display and keep any active typography profile."
   (interactive)
-  (org-pretty-math-set-display 'hybrid)
+  (org-pretty-math-set-display org-pretty-math-default-display)
   (unless org-pretty-math-typography-mode
-    (org-pretty-math-select-profile 'minimal))
+    (org-pretty-math-select-profile org-pretty-math-default-profile))
   (unless org-pretty-math-appearance-mode
     (org-pretty-math-appearance-mode 1)))
 

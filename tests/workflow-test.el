@@ -4,6 +4,9 @@
 (require 'org-pretty-math-appearance)
 (require 'org-pretty-math-typography)
 
+(defvar org-pretty-math-default-display)
+(defvar org-pretty-math-default-profile)
+
 (ert-deftest opm-example-hybrid-default-and-independent-profiles ()
   (let ((org-mode-hook nil)
         (org-pretty-math--rules nil)
@@ -28,7 +31,20 @@
         (org-pretty-math-set-display 'source)
         (my/org-pretty-math-setup)
         (should (eq org-pretty-math-display 'hybrid))
-        (should (eq org-pretty-math-profile 'paper))))))
+        (should (eq org-pretty-math-profile 'paper))))
+    (let ((org-pretty-math-default-display 'pretty)
+          (org-pretty-math-default-profile 'book)
+          (org-pretty-math-fraction-style 'linear))
+      (with-temp-buffer
+        (org-mode)
+        (should (eq org-pretty-math-display 'pretty))
+        (should (eq org-pretty-math-profile 'book))
+        (should (eq org-pretty-math-fraction-style 'linear))
+        (org-pretty-math-select-profile 'classic)
+        (org-pretty-math-set-display 'source)
+        (my/org-pretty-math-setup)
+        (should (eq org-pretty-math-display 'pretty))
+        (should (eq org-pretty-math-profile 'classic))))))
 
 (ert-deftest opm-schur-square-display ()
   (with-temp-buffer

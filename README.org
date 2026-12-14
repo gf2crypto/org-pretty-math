@@ -62,12 +62,27 @@ Pretty показывает исходник всей формулы, а Hybrid 
 (load (expand-file-name "~/git-projects/org-pretty-math/examples/init.el"))
 #+end_src
 
-Этот файл включает Hybrid во всех новых буферах Org. Если вы открываете
-и чужие документы, подключите только математический модуль, как описано
-ниже. В нём по умолчанию выбран Pretty.
-Начальный профиль оформления — Minimal.
-Для математических блоков включаются подписи и боковые линии.
-Тема и настройки Olivetti остаются прежними.
+По умолчанию =examples/init.el= включает Hybrid, профиль Minimal
+и компактные дроби. Для математических блоков включаются подписи
+и боковые линии. Тема и настройки Olivetti остаются прежними.
+
+Если вы используете =use-package=, подключить тот же файл и задать
+начальные настройки можно одним блоком. Например, чтобы открывать
+документы без запуска LaTeX, замените ='hybrid= на ='pretty=.
+
+#+begin_src emacs-lisp :eval never
+(use-package org-pretty-math
+  :ensure nil
+  :load-path "~/git-projects/org-pretty-math/"
+  :demand t
+  :custom
+  (org-pretty-math-default-display 'hybrid)  ; hybrid, pretty, source
+  (org-pretty-math-default-profile 'minimal) ; minimal, classic, paper, book
+  (org-pretty-math-fraction-style 'compact)  ; compact, linear, nil
+  :config
+  (load (expand-file-name "examples/init.el"
+                          (file-name-directory (locate-library "org-pretty-math")))))
+#+end_src
 
 В уже открытом Org-буфере команда =M-x my/org-pretty-math-setup=
 восстанавливает режим отображения по умолчанию и сохраняет выбранное
@@ -76,8 +91,9 @@ Pretty показывает исходник всей формулы, а Hybrid 
 
 Если нужен только математический модуль, достаточно добавить каталог
 репозитория в =load-path=, выполнить =(require 'org-pretty-math)=
-и включить =M-x org-pretty-math-mode= в нужном буфере. В этом варианте
-персональные обозначения подключаются отдельно.
+и включить =M-x org-pretty-math-mode= в нужном буфере. Без =examples/init.el=
+режим начинает работу в Pretty, а персональные обозначения подключаются
+отдельно.
 
 * Предпросмотр сложных формул
 
