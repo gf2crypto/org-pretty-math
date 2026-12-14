@@ -24,7 +24,7 @@
     ("iff" . "⟺") ("varkappa" . "ϰ") ("chi" . "χ") ("nmid" . "∤")
     ("prec" . "≺") ("preccurlyeq" . "≼") ("subsetneq" . "⊊") ("ni" . "∋")
     ("wedge" . "∧") ("bigwedge" . "⋀") ("vee" . "∨") ("colon" . ":")
-    ("ldots" . "…") ("cdots" . "⋯") ("dots" . "…") ("circ" . "∘")
+    ("ldots" . "…") ("cdots" . "⋯") ("dots" . "…") ("circ" . "∘") ("ast" . "∗")
     ("langle" . "⟨") ("rangle" . "⟩") ("lvert" . "|") ("rvert" . "|")
     ("vert" . "|") ("Vert" . "‖") ("|" . "‖") ("{" . "{") ("}" . "}")
     (" " . " ") ("," . " ") (";" . " ") ("quad" . " ") ("qquad" . "  ")))

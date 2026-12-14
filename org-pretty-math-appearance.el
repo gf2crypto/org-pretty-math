@@ -23,6 +23,7 @@
     ("lemma" "Лемма" "Lemma" org-pretty-math-lemma-face)
     ("proposition" "Предложение" "Proposition" org-pretty-math-proposition-face)
     ("corollary" "Следствие" "Corollary" org-pretty-math-corollary-face)
+    ("problem" "Задача" "Problem" org-pretty-math-problem-face)
     ("proof" "Доказательство" "Proof" org-pretty-math-proof-face)
     ("remark" "Замечание" "Remark" org-pretty-math-remark-face)
     ("exmpl" "Пример" "Example" org-pretty-math-example-face))
@@ -37,8 +38,8 @@
 (defcustom org-pretty-math-proof-end "□"
   "End mark for proofs.  Nil disables it."
   :type '(choice (const nil) string))
-(defcustom org-pretty-math-block-border nil
-  "Add a left rule where org-modern does not already supply one."
+(defcustom org-pretty-math-block-border t
+  "Show a left rule in the color of the block heading."
   :type 'boolean)
 (defcustom org-pretty-math-block-indent 0
   "Number of additional spaces before block lines."
@@ -49,9 +50,9 @@
               (const preamble) (const export) (const properties)
               (const drawers) (const comments) (const emphasis)))
 
-(defface org-pretty-math-theorem-face '((t :inherit org-level-3 :weight bold))
+(defface org-pretty-math-theorem-face '((t :inherit (success default) :weight bold))
   "Theorem heading.")
-(defface org-pretty-math-definition-face '((t :inherit org-level-2 :weight bold))
+(defface org-pretty-math-definition-face '((t :inherit (font-lock-type-face default) :weight bold))
   "Definition heading.")
 (defface org-pretty-math-lemma-face '((t :inherit org-pretty-math-theorem-face))
   "Lemma heading.")
@@ -59,23 +60,25 @@
   "Proposition heading.")
 (defface org-pretty-math-corollary-face '((t :inherit org-pretty-math-theorem-face))
   "Corollary heading.")
+(defface org-pretty-math-problem-face '((t :inherit (font-lock-constant-face default) :weight bold))
+  "Problem heading.")
 (defface org-pretty-math-proof-face '((t :inherit default :slant italic))
   "Proof heading.")
 (defface org-pretty-math-proof-end-face '((t :inherit default :slant normal))
   "End mark, kept upright even when the proof heading is italic.")
-(defface org-pretty-math-remark-face '((t :inherit org-level-4 :slant italic))
+(defface org-pretty-math-remark-face '((t :inherit (font-lock-constant-face default) :slant italic))
   "Remark heading.")
 (defface org-pretty-math-example-face '((t :inherit org-pretty-math-remark-face))
   "Example heading.")
-(defface org-pretty-math-block-border-face '((t :inherit shadow))
-  "Optional block border.")
+(defface org-pretty-math-block-border-face '((t nil))
+  "Optional override for the color of all block borders.")
 
 (defvar org-pretty-math-appearance-mode)
 (defvar-local org-pretty-math--labels-ru nil)
 (defvar-local org-pretty-math--revealed nil)
 (defvar-local org-pretty-math--saved-emphasis nil)
 
-(defun org-pretty-math--appearance-mark (beg end text &optional face prefix)
+(defun org-pretty-math--appearance-mark (beg end text &optional face)
   (when (< beg end)
     (let ((ov (make-overlay beg end nil t nil)))
       (overlay-put ov 'org-pretty-math-appearance t)
@@ -84,19 +87,24 @@
       (overlay-put ov 'org-pretty-math-label text)
       (when text (overlay-put ov 'display text))
       (when face (overlay-put ov 'face face))
-      (when prefix (overlay-put ov 'before-string prefix)))))
+      ov)))
 
 (defun org-pretty-math--appearance-move ()
   "Reveal markup anywhere on the line being edited."
   (let ((beg (line-beginning-position)) (end (line-end-position)))
     (dolist (ov org-pretty-math--revealed)
       (when (overlay-buffer ov)
+        (overlay-put ov 'invisible nil)
         (overlay-put ov 'display (overlay-get ov 'org-pretty-math-label))))
     (setq org-pretty-math--revealed nil)
     (dolist (ov (overlays-in beg end))
       (when (and (overlay-get ov 'org-pretty-math-appearance)
                  (overlay-get ov 'org-pretty-math-label))
         (push ov org-pretty-math--revealed)
+        ;; org-modern hides the directive prefix with a text property.
+        ;; Mask that category only while editing, leaving Org folds alone.
+        (when (eq (get-text-property (overlay-start ov) 'invisible) 'org-modern)
+          (overlay-put ov 'invisible 'org-pretty-math-visible))
         (overlay-put ov 'display nil)))))
 
 (defun org-pretty-math--proof-mark (block)
@@ -108,31 +116,58 @@
                (or (org-element-property :contents-end block) (point)) t)))
        org-pretty-math-proof-end))
 
+(defun org-pretty-math--block-prefix (face)
+  "Build a single rule for both physical and wrapped lines."
+  (concat
+   (when org-pretty-math-block-border
+     (let ((style (list 'org-pretty-math-block-border-face face)))
+       (if (and (display-graphic-p) (fboundp 'define-fringe-bitmap)
+                (> (car (window-fringes)) 0))
+           (progn
+             (unless (fringe-bitmap-p 'org-pretty-math--rule)
+               (define-fringe-bitmap 'org-pretty-math--rule [60] nil 8 '(top t)))
+             (concat
+              (propertize " " 'display
+                          (list 'left-fringe 'org-pretty-math--rule
+                                (if (eq (face-attribute 'org-pretty-math-block-border-face
+                                                        :foreground) 'unspecified)
+                                    face 'org-pretty-math-block-border-face)))
+              " "))
+         (propertize "│ " 'face style))))
+   (make-string org-pretty-math-block-indent ?\s)))
+
 (defun org-pretty-math--decorate-block (block beg end)
   (when-let* ((name (downcase (org-element-property :type block)))
-              (entry (assoc name org-pretty-math-block-labels)))
-    (let* ((open (looking-at-p "[ \t]*#\\+begin_"))
-           (close (looking-at-p "[ \t]*#\\+end_"))
+              (entry (assoc name org-pretty-math-block-labels))
+              ;; Org includes affiliated keywords and trailing blank lines.
+              (start (org-element-property :post-affiliated block))
+              ((>= beg start))
+              ((or (= beg start) (< beg (or (org-element-property :contents-end block) start))
+                   (looking-at-p "[ \t]*#\\+end_"))))
+    (let* ((open (= beg start))
+           (close (and (not open) (>= beg (or (org-element-property :contents-end block) start))))
            (style (cond (open org-pretty-math-block-start)
                         (close org-pretty-math-block-end)))
-           (prefix (concat (make-string org-pretty-math-block-indent ?\s)
-                           (when (and org-pretty-math-block-border
-                                      (not (and (bound-and-true-p org-modern-mode)
-                                                (bound-and-true-p org-modern-block-fringe))))
-                             (propertize "│ " 'face 'org-pretty-math-block-border-face))))
+           (face (nth 3 entry))
            (title (nth (if org-pretty-math--labels-ru 1 2) entry))
            (mark (and close (equal name "proof") (org-pretty-math--proof-mark block)))
            (label (cond ((eq style 'source) nil)
                         (mark mark)
                         ((eq style 'hide) "")
-                        ((eq style 'label) (concat title ".")))))
-      (cond
-       (label (org-pretty-math--appearance-mark
-               beg end (propertize label 'face
-                                   (if mark 'org-pretty-math-proof-end-face (nth 3 entry)))
-               nil prefix))
-       ((not (string-empty-p prefix))
-        (org-pretty-math--appearance-mark beg (min end (1+ beg)) nil nil prefix))))))
+                        ((eq style 'label) (concat title "."))))
+           (prefix (if (equal label "") "" (org-pretty-math--block-prefix face)))
+           (ov (when (or label (not (string-empty-p prefix)))
+                 (org-pretty-math--appearance-mark
+                  beg (if label end (min (point-max) (1+ end)))
+                  (when label
+                    (propertize label 'face (if mark 'org-pretty-math-proof-end-face face)))))))
+      (when (and ov (or org-pretty-math-block-border (> org-pretty-math-block-indent 0)))
+        ;; Override org-modern's fringe only here.  Its properties remain
+        ;; intact beneath the overlay and reappear when the mode is disabled.
+        (dolist (prop '(line-prefix wrap-prefix))
+          (let ((indent (and (bound-and-true-p org-indent-mode)
+                             (get-text-property beg prop))))
+            (overlay-put ov prop (if (stringp indent) (concat prefix indent) prefix))))))))
 
 (defun org-pretty-math--appearance-line (features)
   (let ((beg (point)) (end (line-end-position)) (case-fold-search t))
@@ -154,7 +189,7 @@
              (drawer (org-element-lineage item '(drawer property-drawer) t))
              (block (org-element-lineage item 'special-block t)))
         (cond
-         ((memq type '(src-block example-block fixed-width)) nil)
+         ((memq type '(src-block example-block export-block fixed-width)) nil)
          ((or (and drawer (memq (if (eq (org-element-type drawer) 'drawer)
                                     'drawers 'properties) features))
               (and (memq 'comments features) (memq type '(comment comment-block)))
@@ -175,6 +210,7 @@
       (setq end (line-end-position))
       (goto-char start)
       (beginning-of-line)
+      (setq end (min (point-max) (1+ end)))
       (remove-overlays (point) end 'org-pretty-math-appearance t)
       (while (< (point) end)
         (save-excursion (org-pretty-math--appearance-line org-pretty-math-appearance-features))
@@ -209,6 +245,26 @@
     (setq org-pretty-math--saved-emphasis nil)
     (font-lock-flush)))
 
+(defun org-pretty-math--russian-labels-p ()
+  "Prefer explicit language to a Cyrillic document title."
+  (pcase org-pretty-math-block-language
+    ('ru t)
+    ('auto
+     (save-excursion
+       (save-match-data
+         (goto-char (point-min))
+         (let ((case-fold-search t) title)
+           (catch 'language
+             (while (re-search-forward
+                     "^[ \t]*#\\+\\(language\\|title\\):[ \t]*\\(.*\\)$" nil t)
+               (let ((key (downcase (match-string-no-properties 1)))
+                     (value (match-string-no-properties 2)))
+                 (when (eq (org-element-type (org-element-at-point)) 'keyword)
+                   (if (equal key "language")
+                       (throw 'language (string-match-p (rx string-start "ru" word-end) value))
+                     (setq title value)))))
+             (and title (string-match-p "[А-Яа-яЁё]" title)))))))))
+
 ;;;###autoload
 (define-minor-mode org-pretty-math-appearance-mode
   "Display selected Org markup without changing source or export."
@@ -220,13 +276,7 @@
     (unless (derived-mode-p 'org-mode)
       (setq org-pretty-math-appearance-mode nil)
       (user-error "This mode requires Org"))
-    (setq org-pretty-math--labels-ru
-          (or (eq org-pretty-math-block-language 'ru)
-              (and (eq org-pretty-math-block-language 'auto)
-                   (save-excursion
-                     (goto-char (point-min))
-                     (let ((case-fold-search t))
-                       (re-search-forward "^[ \t]*#\\+language:[ \t]*ru\\b" nil t))))))
+    (setq org-pretty-math--labels-ru (org-pretty-math--russian-labels-p))
     (when (memq 'emphasis org-pretty-math-appearance-features)
       (setq org-pretty-math--saved-emphasis
             (cons (local-variable-p 'org-hide-emphasis-markers) org-hide-emphasis-markers))

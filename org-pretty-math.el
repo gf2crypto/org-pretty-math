@@ -32,6 +32,9 @@
 (defcustom org-pretty-math-skip-hidden t
   "Skip invisible fragments before asking Org to parse them."
   :group 'org-pretty-math :type 'boolean)
+(defcustom org-pretty-math-center-display t
+  "Center single-line display equations rendered as text on their own line."
+  :group 'org-pretty-math :type 'boolean)
 
 (defcustom org-pretty-math-auto-preview t
   "Allow active org-fragtog to preview complex formulas in Hybrid.
@@ -84,6 +87,26 @@ Org LaTeX environments are always complex."
         (when (and (= (- end beg) (length value)) (> (length value) (* 2 n)))
           (list end (substring-no-properties value n (- n))))))))
 
+(defun org-pretty-math--center (ov)
+  "Align OV relative to each window, without padding its display string."
+  ;; `string-pixel-width' uses a buffer without the active profile's fonts.
+  (let* ((faces face-remapping-alist)
+         (half (with-temp-buffer
+                 (setq-local face-remapping-alist faces
+                             display-line-numbers nil line-prefix nil wrap-prefix nil)
+                 (insert (overlay-get ov 'display))
+                 (/ (car (buffer-text-pixel-size nil nil t)) 2))))
+    (overlay-put ov 'before-string
+                 (propertize " " 'display (list 'space :align-to
+                                                 (list '- 'center (list half)))))))
+
+(defun org-pretty-math--recenter ()
+  (save-restriction
+    (widen)
+    (dolist (ov (overlays-in (point-min) (point-max)))
+      (when (and (overlay-get ov 'org-pretty-math) (overlay-get ov 'before-string))
+        (org-pretty-math--center ov)))))
+
 (defun org-pretty-math--show (beg end body)
   (unless (or (invisible-p beg)
               (cl-some (lambda (ov) (overlay-get ov 'display))
@@ -94,7 +117,13 @@ Org LaTeX environments are always complex."
       (let ((ov (make-overlay beg end nil t nil)))
         (overlay-put ov 'org-pretty-math t)
         (overlay-put ov 'evaporate t)
-        (overlay-put ov 'display text)))))
+        (overlay-put ov 'display text)
+        (when (and org-pretty-math-center-display (display-graphic-p)
+                   (save-excursion
+                     (goto-char beg)
+                     (and (bolp) (looking-at-p (rx (or "\\[" "$$")))
+                          (progn (goto-char end) (looking-at-p "[ \t]*$")))))
+          (org-pretty-math--center ov))))))
 
 (defun org-pretty-math--schedule ()
   (when (and org-pretty-math--pending (not org-pretty-math--resume-timer))
@@ -323,6 +352,7 @@ Use point here because org-fragtog also checks the previous position."
   (if org-pretty-math-mode (org-pretty-math--refresh) (org-pretty-math-mode 1)))
 
 (defun org-pretty-math--disable ()
+  (remove-hook 'text-scale-mode-hook #'org-pretty-math--recenter t)
   (remove-hook 'window-scroll-functions #'org-pretty-math--preview-schedule t)
   (remove-hook 'org-cycle-hook #'org-pretty-math--cycle t)
   (when org-pretty-math--image-timer (cancel-timer org-pretty-math--image-timer))
@@ -351,6 +381,7 @@ Use point here because org-fragtog also checks the previous position."
       (user-error "This mode requires Org"))
     (setq org-pretty-math--cache (make-hash-table :test #'equal))
     (setq org-pretty-math--preview-cache (make-hash-table :test #'equal))
+    (add-hook 'text-scale-mode-hook #'org-pretty-math--recenter nil t)
     (add-hook 'window-scroll-functions #'org-pretty-math--preview-schedule nil t)
     (unless org-pretty-math--images
       (setq org-pretty-math--images (make-hash-table :test #'eq :weakness 'key)))

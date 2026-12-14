@@ -19,7 +19,9 @@ Keep an active typography profile, starting new buffers in Minimal."
        'hybrid
      'pretty))
   (unless org-pretty-math-typography-mode
-    (org-pretty-math-select-profile 'minimal)))
+    (org-pretty-math-select-profile 'minimal))
+  (unless org-pretty-math-appearance-mode
+    (org-pretty-math-appearance-mode 1)))
 
 (add-hook 'org-mode-hook #'my/org-pretty-math-setup 90)
 

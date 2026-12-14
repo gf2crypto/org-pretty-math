@@ -1,0 +1,21 @@
+#+title: Schur square of linear codes
+#+language: en
+#+startup: showall
+
+* Basic properties
+
+#+begin_definition
+Let \(C\) be a linear code over \(\mathbb{F}_q\).
+Its Schur square is the span of the coordinatewise products of its codewords.
+\[C^{(2)} = \langle a\,\ast\,b\colon\, a,\,b \in C \rangle.\]
+#+end_definition
+
+#+begin_theorem
+For any linear code \(C\) of dimension \(k\),
+\[\dim C^{(2)} \le k(k+1)/2.\]
+#+end_theorem
+
+#+begin_proof
+Choose a basis \(b_1,\ldots,b_k\) of \(C\). By bilinearity and symmetry,
+the \(k(k+1)/2\) products \(b_i\,\ast\,b_j\) with \(i \le j\) span \(C^{(2)}\).
+#+end_proof
