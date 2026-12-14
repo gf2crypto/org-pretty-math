@@ -15,6 +15,22 @@
 \(C^{(2)}\), \(C_{\mathrm{pub}}\), \(G_{\mathrm{sec}}\),
 \(a_{i,j}^{(s)}\) и \(x^{q^{m-1}}\).
 
+** Отношения, пределы и дроби
+
+\(A\preceq B\), \(P\not\ll Q\), \(x\gtrsim y\), \(a\equiv b\pmod{7}\).
+
+Сравните \(\ell\), \(\boldsymbol{\ell}\) и \(\boldsymbol{l}\).
+
+\[
+  S_n\stackrel{\mathrm{def}}{=}\sum\limits_{i=1}^{n} x_i.
+\]
+
+Командой =M-x org-pretty-math-set-fraction-style= сравните варианты
+=compact=, =linear= и =default= на следующих примерах.
+
+\(\tfrac18\), \(\frac{1}{n}\), \(\frac{\alpha}{\beta}\),
+\(p=\frac12\), \(2\frac{a}{b}x\), \(\frac{a}{b}^2\), \(\frac{1}{n+1}\).
+
 ** Определение и теорема
 
 #+begin_definition

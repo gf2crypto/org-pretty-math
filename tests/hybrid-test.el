@@ -150,6 +150,24 @@
       (org-pretty-math--fontify 1 (point-max))
       (should (= (length (opm-test-images)) 3)))))
 
+(ert-deftest opm-hybrid-simple-fractions-and-limits ()
+  (opm-test-preview-buffer
+    (erase-buffer)
+    (insert "A \\(\\sum\\limits_{i=1}^n x_i\\) B \\(\\frac1n\\) "
+            "C \\(\\frac{x}{y+1}\\) D \\(\\binom{n}{2}\\).\n"
+            "\\[\n  x=y\n\\]\n\n\\[\n x+y\n =z\n\\]\n")
+    (let ((text (buffer-string)))
+      (org-pretty-math-set-display 'hybrid)
+      (dolist (style '(compact linear nil))
+        (org-pretty-math-set-fraction-style style)
+        (org-pretty-math--fontify 1 (point-max))
+        (should (member "x=y" (opm-test-strings)))
+        (should (member "∑i=1nxi" (opm-test-strings)))
+        (should (= (length (opm-test-images)) (if style 3 4)))
+        (when style
+          (should (member (if (eq style 'compact) "1⁄n" "1/n") (opm-test-strings))))
+        (should (equal text (buffer-string)))))))
+
 (ert-deftest opm-hybrid-audit-excludes-captions-and-code ()
   (with-temp-buffer
     (org-mode)

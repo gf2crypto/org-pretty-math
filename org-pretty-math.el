@@ -39,8 +39,8 @@ Leave this off when editing untrusted documents."
   :group 'org-pretty-math :type 'boolean)
 
 (defcustom org-pretty-math-complex-regexp
-  (rx (or "\n" (seq "\\" (or "begin" "frac" "tfrac" "dfrac" "sfrac"
-                             "binom" "tbinom" "dbinom" "substack" "underbrace" "xrightarrow" "limits") word-end)))
+  (rx (or "\n" (seq "\\" (or "begin" "sfrac"
+                             "binom" "tbinom" "dbinom" "substack" "underbrace" "xrightarrow") word-end)))
   "Pattern identifying fragments to leave to Org in Hybrid.
 Org LaTeX environments are always complex."
   :group 'org-pretty-math :type 'regexp)
@@ -58,6 +58,15 @@ Org LaTeX environments are always complex."
             (clrhash org-pretty-math--cache))
           (puthash body (org-pretty-math--parse body) org-pretty-math--cache))
       key)))
+
+(defun org-pretty-math--normalize-display (value)
+  "Allow display delimiters on separate lines around a one-line body."
+  (if (and (or (string-prefix-p "\\[" value) (string-prefix-p "$$" value))
+           (string-match-p "\n" value))
+      (concat (substring value 0 2)
+              (string-trim (substring value 2 -2) "[ \t]*\n" "\n[ \t]*")
+              (substring value -2))
+    value))
 
 (defun org-pretty-math--fragment (beg)
   "Return (END BODY) for a complete one-line formula starting at BEG."
@@ -77,10 +86,12 @@ Org LaTeX environments are always complex."
             (n (if (and (string-prefix-p "$" value)
                         (not (string-prefix-p "$$" value))) 1 2)))
         (when (and (= (- end beg) (length value)) (> (length value) (* 2 n)))
-          (if (or (> (length value) 4100) (string-match-p "\n" value)
-                  (org-pretty-math--complex-p value))
-              (progn (org-pretty-math--preview-offer beg end) nil)
-            (list end (substring-no-properties value n (- n))))))))))
+          (let ((line (and (<= (length value) 4100) (org-pretty-math--normalize-display value))))
+            (if (and line (not (string-match-p "\n" line))
+                     (not (org-pretty-math--complex-p line)))
+                (list end (substring-no-properties line n (- n)))
+              (org-pretty-math--preview-offer beg end)
+              nil))))))))
 
 (defun org-pretty-math--center (ov)
   "Align OV relative to each window, without padding its display string."
@@ -214,12 +225,17 @@ Org LaTeX environments are always complex."
   (when (memq org-pretty-math-display '(pretty hybrid))
     (let ((from (save-excursion (goto-char beg) (line-beginning-position)))
           (to (save-excursion (goto-char end) (line-end-position))))
-      (remove-overlays from to 'org-pretty-math t)
+      ;; Removing only the intersecting part can split a display overlay
+      ;; when a delimiter occupies a separate line.
+      (dolist (ov (overlays-in from to))
+        (when (overlay-get ov 'org-pretty-math)
+          (setq from (min from (overlay-start ov))
+                to (max to (overlay-end ov)))
+          (delete-overlay ov)))
       (let ((old org-pretty-math--current))
         (setq org-pretty-math--current
               (when (and old (< (car old) beg)
-                         (< (+ beg old-length) (cdr old))
-                         (<= from (car old)) (<= (cdr old) (+ to old-length (- beg end))))
+                         (< (+ beg old-length) (cdr old)))
                 (cons (car old) (+ (cdr old) (- end beg old-length))))))
       (jit-lock-refontify from to))))
 
@@ -256,6 +272,16 @@ Org LaTeX environments are always complex."
   (when org-pretty-math-mode
     (clrhash org-pretty-math--cache)
     (org-pretty-math--refresh)))
+
+;;;###autoload
+(defun org-pretty-math-set-fraction-style (style)
+  "Show simple fractions in STYLE in this buffer.  Nil restores the default."
+  (interactive
+   (list (pcase (completing-read "Simple fractions: " '("compact" "linear" "default") nil t)
+           ("compact" 'compact) ("linear" 'linear))))
+  (unless (memq style '(compact linear nil)) (user-error "Unknown fraction style"))
+  (setq-local org-pretty-math-fraction-style style)
+  (when org-pretty-math-mode (org-pretty-math--refresh)))
 
 (defun org-pretty-math--rules-changed (profile)
   (dolist (buffer (buffer-list))

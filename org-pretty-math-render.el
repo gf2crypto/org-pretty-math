@@ -22,6 +22,12 @@
 (defcustom org-pretty-math-scale 1.0
   "Scale mathematical text relative to the surrounding text."
   :type 'float)
+(defcustom org-pretty-math-fraction-style nil
+  "How to display fractions of letters and short integers.
+Nil leaves them to LaTeX in Hybrid and shows source in Pretty.
+Compact uses a raised numerator and lowered denominator in graphical
+Emacs.  Linear uses a slash at normal size."
+  :type '(choice (const :tag "Source or LaTeX" nil) (const compact) (const linear)))
 (defcustom org-pretty-math-relation-space ""
   "Extra space on each side of a relation."
   :type 'string)
@@ -57,6 +63,8 @@ Nil preserves the source to distinguish mathscr from mathcal."
   (let* ((spec (assoc alphabet org-pretty-math--alphabets))
          (special (cl-position char (nth 4 spec))))
     (cond (special (aref (nth 3 spec) special))
+          ;; Preserve the looped shape of \ell, distinct from bold italic l.
+          ((and (eq char ?ℓ) (member alphabet '("boldsymbol" "symbfit"))) ?𝓵)
           ((and spec (<= ?A char ?Z)) (+ (nth 1 spec) (- char ?A)))
           ((and spec (<= ?a char ?z)) (+ (nth 2 spec) (- char ?a)))
           ((and (member alphabet '("symbfit" "boldsymbol")) (<= ?α char ?ω))
@@ -70,23 +78,50 @@ Nil preserves the source to distinguish mathscr from mathcal."
            (+ #x1D7CE (- char ?0)))
           (t (throw 'unsupported nil)))))
 
+(defun org-pretty-math--fraction-boundary-p (node)
+  "Whether NODE separates a fraction from a neighbouring term."
+  (or (null node)
+      (and (memq (car node) '(literal symbol))
+           (member (cadr node) '("=" "+" "-" "±" "∓" "≤" "≥" "<" ">" "≠" "≈" ",")))))
+
 (defun org-pretty-math--render (tree &optional graphical)
   "Render TREE.  Use raised scripts when GRAPHICAL is non-nil."
   (catch 'unsupported
     (let ((remaining 8192))
      (cl-labels
         ((draw (nodes depth offset alphabet)
-           (let ((size (max org-pretty-math-script-minimum
+           (let ((tail (cons nil nodes))
+                 (size (max org-pretty-math-script-minimum
                             (expt org-pretty-math-script-scale depth))))
              (mapconcat
               (lambda (node)
                 (when (< (cl-decf remaining) 0) (throw 'unsupported nil))
-                (let ((kind (car node)) (value (cadr node)) (children (nth 2 node)))
+                (let ((kind (car node)) (value (cadr node)) (children (nth 2 node))
+                      (previous (car tail)))
+                  (setq tail (cdr tail))
                   (pcase kind
                     ('group (draw children depth offset alphabet))
                     ('root
                      (draw (append '((symbol "√") (literal "(")) children
                                    '((literal ")"))) depth offset alphabet))
+                    ('fraction
+                     (unless (and org-pretty-math-fraction-style (null alphabet)
+                                  (zerop depth))
+                       (throw 'unsupported nil))
+                     (let* ((compact (and graphical (eq org-pretty-math-fraction-style 'compact)))
+                            (level (if compact 1 0))
+                            (num (draw children level (if compact 0.32 0.0) nil))
+                            (den (draw (nth 3 node) level (if compact -0.16 0.0) nil))
+                            (slash (draw (if compact '((symbol "⁄")) '((literal "/"))) 0 0 nil))
+                            (ratio (concat num slash den)))
+                       ;; A following power or adjacent factor must not look
+                       ;; like part of the denominator or a mixed number.
+                       (if (and (eq nodes tree)
+                                (org-pretty-math--fraction-boundary-p previous)
+                                (org-pretty-math--fraction-boundary-p (cadr tail)))
+                           ratio
+                         (concat (draw '((literal "(")) 0 0 nil) ratio
+                                 (draw '((literal ")")) 0 0 nil)))))
                     ('binomial
                      ;; Use an explicit function name.  Protect commas inside
                      ;; either argument from becoming extra argument separators.
@@ -156,7 +191,8 @@ Nil preserves the source to distinguish mathscr from mathcal."
                                   (not (cl-every #'char-displayable-p text)))
                          (throw 'unsupported nil))
                        (when (and (not (string-empty-p org-pretty-math-relation-space))
-                                  (member text '("=" "∈" "∉" "→" "≤" "≥" "≠" "<" ">" "≈" "≡")))
+                                  (member text '("=" "∈" "∉" "→" "≤" "≥" "≠" "<" ">" "≈" "≡"
+                                                 "⪯" "⪰" "≳" "≲" "≪̸" "≫̸" "≝" "↔" "⟷" "⟺")))
                          (setq text (concat org-pretty-math-relation-space text
                                             org-pretty-math-relation-space)))
                        (when graphical
