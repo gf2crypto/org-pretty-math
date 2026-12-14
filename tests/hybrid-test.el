@@ -11,7 +11,7 @@
   (declare (indent 0))
   `(with-temp-buffer
      (org-mode)
-     (insert "A \\(x\\) B \\(\\frac{a}{b}\\) C.\n\n#+name: eq-test\n"
+     (insert "A \\(x\\) B \\(\\frac{a}{b+1}\\) C.\n\n#+name: eq-test\n"
              "\\begin{equation}\nx=1\n\\end{equation}\n\nD\n")
      (let* ((buffer-file-name (expand-file-name "test.org"))
             (org-pretty-math-preview-template-function nil)
@@ -158,14 +158,17 @@
             "\\[\n  x=y\n\\]\n\n\\[\n x+y\n =z\n\\]\n")
     (let ((text (buffer-string)))
       (org-pretty-math-set-display 'hybrid)
-      (dolist (style '(compact linear nil))
+      (should (eq org-pretty-math-fraction-style 'compact))
+      (dolist (style '(compact linear nil default))
         (org-pretty-math-set-fraction-style style)
+        (when (eq style 'default)
+          (should-not (local-variable-p 'org-pretty-math-fraction-style)))
         (org-pretty-math--fontify 1 (point-max))
         (should (member "x=y" (opm-test-strings)))
         (should (member "∑i=1nxi" (opm-test-strings)))
         (should (= (length (opm-test-images)) (if style 3 4)))
         (when style
-          (should (member (if (eq style 'compact) "1⁄n" "1/n") (opm-test-strings))))
+          (should (member (if (eq style 'linear) "1/n" "1⁄n") (opm-test-strings))))
         (should (equal text (buffer-string)))))))
 
 (ert-deftest opm-hybrid-audit-excludes-captions-and-code ()

@@ -26,7 +26,8 @@
 \]
 
 Командой =M-x org-pretty-math-set-fraction-style= сравните варианты
-=compact=, =linear= и =default= на следующих примерах.
+=compact=, =linear= и =latex= на следующих примерах. Выберите =default=,
+чтобы вернуться к общему стилю.
 
 \(\tfrac18\), \(\frac{1}{n}\), \(\frac{\alpha}{\beta}\),
 \(p=\frac12\), \(2\frac{a}{b}x\), \(\frac{a}{b}^2\), \(\frac{1}{n+1}\).

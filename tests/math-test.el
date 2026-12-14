@@ -108,7 +108,7 @@
 
 (ert-deftest opm-unsupported-whole-fragment ()
   (dolist (body '("" "x^" "x^{}" "x^a^b" "x_{a" "x}" "a\\unknown{x}"
-                  "\\frac{1}{2}" "\\begin{align}a\\end{align}" "a\nb"
+                  "\\frac{1}{n+1}" "\\begin{align}a\\end{align}" "a\nb"
                   "\\mathbb" "\\text{\\unknown}" "{a+b}^2" "x%y" "^i"))
     (should-not (opm-test-draw body))))
 

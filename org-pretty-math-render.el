@@ -22,12 +22,12 @@
 (defcustom org-pretty-math-scale 1.0
   "Scale mathematical text relative to the surrounding text."
   :type 'float)
-(defcustom org-pretty-math-fraction-style nil
+(defcustom org-pretty-math-fraction-style 'compact
   "How to display fractions of letters and short integers.
 Nil leaves them to LaTeX in Hybrid and shows source in Pretty.
 Compact uses a raised numerator and lowered denominator in graphical
 Emacs.  Linear uses a slash at normal size."
-  :type '(choice (const :tag "Source or LaTeX" nil) (const compact) (const linear)))
+  :type '(choice (const compact) (const linear) (const :tag "Source or LaTeX" nil)))
 (defcustom org-pretty-math-relation-space ""
   "Extra space on each side of a relation."
   :type 'string)

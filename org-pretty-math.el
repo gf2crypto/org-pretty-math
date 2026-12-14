@@ -275,12 +275,16 @@ Org LaTeX environments are always complex."
 
 ;;;###autoload
 (defun org-pretty-math-set-fraction-style (style)
-  "Show simple fractions in STYLE in this buffer.  Nil restores the default."
+  "Set STYLE locally.  Use `default' to follow the global setting.
+Nil selects source in Pretty and LaTeX in Hybrid."
   (interactive
-   (list (pcase (completing-read "Simple fractions: " '("compact" "linear" "default") nil t)
-           ("compact" 'compact) ("linear" 'linear))))
-  (unless (memq style '(compact linear nil)) (user-error "Unknown fraction style"))
-  (setq-local org-pretty-math-fraction-style style)
+   (list (pcase (completing-read "Simple fractions: "
+                                 '("compact" "linear" "latex" "default") nil t nil nil "default")
+           ("compact" 'compact) ("linear" 'linear) ("default" 'default) ("latex" nil))))
+  (pcase style
+    ('default (kill-local-variable 'org-pretty-math-fraction-style))
+    ((or 'compact 'linear 'nil) (setq-local org-pretty-math-fraction-style style))
+    (_ (user-error "Unknown fraction style")))
   (when org-pretty-math-mode (org-pretty-math--refresh)))
 
 (defun org-pretty-math--rules-changed (profile)
