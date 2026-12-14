@@ -77,7 +77,7 @@ Pretty показывает исходник всей формулы, а Hybrid 
   :demand t
   :custom
   (org-pretty-math-default-display 'hybrid)  ; hybrid, pretty, source
-  (org-pretty-math-default-profile 'minimal) ; minimal, classic, paper, book
+  (org-pretty-math-default-profile 'minimal) ; minimal, classic, paper, book, reading
   (org-pretty-math-fraction-style 'compact)  ; compact, linear, nil
   :config
   (load (expand-file-name "examples/init.el"
@@ -253,7 +253,7 @@ Lisp и выберите его через =M-x org-pretty-math-reload-commands=
 Команда =M-x org-pretty-math-select-profile= переключает оформление
 текущего буфера. Например, чтобы читать статью в Hybrid со шрифтами
 Paper, откройте =d-codes.org= и выберите =paper=. Для возврата к привычным
-шрифтам выберите =minimal=. Все четыре встроенных профиля сохраняют
+шрифтам выберите =minimal=. Все встроенные профили сохраняют
 режим отображения формул. Команда =M-x org-pretty-math-preview-typography=
 открывает демонстрационный файл с текущим оформлением. При отдельном
 запуске через =examples/configuration.el= демонстрация начинается с Paper.
@@ -264,15 +264,32 @@ Paper, откройте =d-codes.org= и выберите =paper=. Для воз
 | Classic | Victor Mono | текущие | текущая |
 | Paper | STIX Two Text | Inter | 85 |
 | Book | STIX Two Text, 112 % | STIX Two Text | 74 |
+| Reading | STIX Two Text, 115 % | STIX Two Text | 64 |
+
+Чтобы прочитать статью целиком, включите =M-x org-pretty-math-toggle-reading=.
+Повторный вызов вернёт прежнее оформление буфера, включая временные
+настройки шрифта. Попробуйте переключить профиль в [[file:examples/reading.org][примере с проверкой на чётность]].
+
+В Reading предложения, записанные по одному на строке, образуют сплошной
+абзац. При изменении ширины окна Emacs переносит слова заново. Пустая
+строка по-прежнему разделяет абзацы. Явные разрывы строк Org, списки,
+блоки кода и вынесенные формулы сохраняют свои границы. В обычном тексте
+=1--3= выглядит как «1–3», а =слово --- слово= как «слово — слово».
+При копировании и экспорте сохраняется исходная разметка.
+
+Reading скрывает номера строк, звёздочки заголовков, теги и служебные
+директивы. На строке с курсором разметка снова видна. Чтобы открывать
+новые документы в этом профиле, в разделе =:custom= приведённого выше
+примера укажите =(org-pretty-math-default-profile 'reading)=.
 
 В Minimal, Classic и Paper размер основного текста задаёт шрифт =default=
-текущего фрейма Emacs. В Book текст на 12 % крупнее. Чтобы увеличить
+текущего фрейма Emacs. В Book текст на 12 % крупнее, в Reading — на 15 %. Чтобы увеличить
 или уменьшить текст вместе с формулами только в текущем буфере, нажмите
 =C-x C-+= или =C-x C--=. Сочетание =C-x C-0= возвращает исходный масштаб.
 Это относится к формулам, которые Emacs показывает символами. Масштаб
 изображений LaTeX задаётся отдельно в =org-format-latex-options=.
 
-В Classic, Paper и Book математические символы набраны STIX Two Math,
+В Classic, Paper, Book и Reading математические символы набраны STIX Two Math,
 код и таблицы — Victor Mono. В Paper заголовки
 первого уровня — Inter Bold, остальных уровней — Inter SemiBold.
 В списке =:heading-weights= последнее значение действует и на все
@@ -310,11 +327,11 @@ Victor Mono. Поэтому в Classic кегль математических �
 #+begin_src emacs-lisp :eval never
 (require 'org-pretty-math-typography)
 (org-pretty-math-define-profile
- 'reading :text-font "STIX Two Text" :text-height 180
+ 'my-reading :text-font "STIX Two Text" :text-height 180
  :math-font "STIX Two Math" :math-scale 1.05
  :script-scale 0.8 :script-minimum 0.65 :line-spacing 0.15
  :faces '((org-level-1 :weight bold) (org-tag :inherit shadow)))
-(org-pretty-math-select-profile 'reading)
+(org-pretty-math-select-profile 'my-reading)
 #+end_src
 
 Цвета по умолчанию наследуются от темы. Значение =:color-mode monochrome=
@@ -366,7 +383,10 @@ Victor Mono. Поэтому в Classic кегль математических �
 Команда =org-pretty-math-toggle-appearance-feature= переключает один
 параметр в текущем буфере. Доступны =blocks=, =stars=, =tags= (скрыть),
 =muted-tags= (приглушить), =preamble=, =export=, =properties=, =drawers=,
-=comments= и =emphasis=. На текущей строке пакет раскрывает скрытые теги
+=comments=, =emphasis=, =prose= и =metadata=. Параметр =prose= включает
+перенос по абзацам и отображение тире. Параметр =metadata= скрывает
+технические строки и оставляет заглавие, имя автора и подписи к рисункам
+без префиксов Org. На текущей строке пакет раскрывает скрытые теги
 и служебный текст. Настройки сворачивания Org продолжают действовать.
 Для маркеров выделения используется штатный =org-hide-emphasis-markers=.
 

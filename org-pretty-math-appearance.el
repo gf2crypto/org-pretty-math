@@ -48,7 +48,8 @@
   "Select independent changes to the current buffer's Org presentation."
   :type '(set (const blocks) (const stars) (const tags) (const muted-tags)
               (const preamble) (const export) (const properties)
-              (const drawers) (const comments) (const emphasis)))
+              (const drawers) (const comments) (const emphasis)
+              (const metadata) (const prose)))
 
 (defface org-pretty-math-theorem-face '((t :inherit (success default) :weight bold))
   "Theorem heading.")
@@ -99,7 +100,9 @@
     (setq org-pretty-math--revealed nil)
     (dolist (ov (overlays-in beg end))
       (when (and (overlay-get ov 'org-pretty-math-appearance)
-                 (overlay-get ov 'org-pretty-math-label))
+                 (overlay-get ov 'org-pretty-math-label)
+                 (or (not (overlay-get ov 'org-pretty-math-dash))
+                     (<= (overlay-start ov) (point) (overlay-end ov))))
         (push ov org-pretty-math--revealed)
         ;; org-modern hides the directive prefix with a text property.
         ;; Mask that category only while editing, leaving Org folds alone.
@@ -136,7 +139,7 @@
          (propertize "│ " 'face style))))
    (make-string org-pretty-math-block-indent ?\s)))
 
-(defun org-pretty-math--decorate-block (block beg end)
+(defun org-pretty-math--decorate-block (block beg end compact)
   (when-let* ((name (downcase (org-element-property :type block)))
               (entry (assoc name org-pretty-math-block-labels))
               ;; Org includes affiliated keywords and trailing blank lines.
@@ -158,7 +161,8 @@
            (prefix (if (equal label "") "" (org-pretty-math--block-prefix face)))
            (ov (when (or label (not (string-empty-p prefix)))
                  (org-pretty-math--appearance-mark
-                  beg (if label end (min (point-max) (1+ end)))
+                  beg (if (or (null label) (and compact (equal label "")))
+                          (min (point-max) (1+ end)) end)
                   (when label
                     (propertize label 'face (if mark 'org-pretty-math-proof-end-face face)))))))
       (when (and ov (or org-pretty-math-block-border (> org-pretty-math-block-indent 0)))
@@ -169,6 +173,38 @@
                              (get-text-property beg prop))))
             (overlay-put ov prop (if (stringp indent) (concat prefix indent) prefix))))))))
 
+(defun org-pretty-math--prose-line (item end)
+  "Join soft line breaks and typeset dashes inside ordinary Org paragraphs."
+  (let ((case-fold-search nil))
+    (while (re-search-forward (rx "--" (? "-")) end t)
+      (let* ((a (match-beginning 0)) (b (point))
+             (dash (if (= (- b a) 3)
+                       (and (memq (char-before a) '(?\s ?\t))
+                            (memq (char-after b) '(?\s ?\t)) "—")
+                     (and (char-before a) (char-after b)
+                          (eq (char-syntax (char-before a)) ?w)
+                          (eq (char-syntax (char-after b)) ?w) "–"))))
+        (when (and dash (save-excursion
+                          (goto-char a)
+                          (eq (org-element-type (org-element-context item)) 'paragraph)))
+          (overlay-put (org-pretty-math--appearance-mark a b dash)
+                       'org-pretty-math-dash t)))))
+  (goto-char end)
+  (when (and (< (1+ end) (min (point-max) (org-element-property :contents-end item)))
+             (not (memq (char-after (1+ end)) '(?\s ?\t ?\n)))
+             (not (save-excursion
+                    (beginning-of-line)
+                    (looking-at-p (rx (* blank) (or "\\[" "\\]" "$$")))))
+             (not (looking-at-p (rx "\n" (or "\\[" "$$"))))
+             (not (save-excursion
+                    (skip-chars-backward " \t")
+                    (looking-back (rx (or "\\" "\\]" "$$")) (max (point-min) (- (point) 2)))))
+             ;; Org may return the inline object just before the newline.
+             (let ((context (org-element-context item)))
+               (or (eq (org-element-type context) 'paragraph)
+                   (<= (org-element-property :end context) end))))
+    (org-pretty-math--appearance-mark end (1+ end) " ")))
+
 (defun org-pretty-math--appearance-line (features)
   (let ((beg (point)) (end (line-end-position)) (case-fold-search t))
     (cond
@@ -178,18 +214,40 @@
                (org-pretty-math--appearance-mark (match-beginning 5) (match-end 5) ""))
               ((memq 'muted-tags features)
                (org-pretty-math--appearance-mark (match-beginning 5) (match-end 5) nil 'shadow))))
-      (when (and (memq 'stars features) (not (bound-and-true-p org-modern-mode)))
-        (org-pretty-math--appearance-mark beg (match-end 1) "›")))
-     ((or (looking-at-p "[ \t]*#")
+      (when (memq 'stars features)
+        (cond
+         ((memq 'prose features)
+          (org-pretty-math--appearance-mark beg (min end (1+ (match-end 1))) ""))
+         ((not (bound-and-true-p org-modern-mode))
+          (org-pretty-math--appearance-mark beg (match-end 1) "›")))))
+     ((or (looking-at-p "[ \t]*#") (memq 'prose features)
           (memq 'drawers features) (memq 'properties features) (memq 'comments features)
           (and (memq 'blocks features)
                (or org-pretty-math-block-border (> org-pretty-math-block-indent 0))))
       (let* ((item (org-element-at-point))
              (type (org-element-type item))
              (drawer (org-element-lineage item '(drawer property-drawer) t))
-             (block (org-element-lineage item 'special-block t)))
+             (block (org-element-lineage item 'special-block t))
+             (compact (memq 'metadata features))
+             (directive (or (eq type 'keyword)
+                            (< beg (or (org-element-property :post-affiliated item) beg))))
+             (next (min (point-max) (1+ end))))
+        (when (and (memq 'prose features) (eq type 'paragraph)
+                   (>= beg (org-element-property :contents-begin item))
+                   (not (org-element-lineage item '(item verse-block))))
+          (save-excursion (org-pretty-math--prose-line item end)))
         (cond
+         ((and compact directive
+               (looking-at-p (rx (* blank) "#+" (or "name" "attr_latex" "startup" "language") ":")))
+          (org-pretty-math--appearance-mark beg next ""))
+         ((and compact directive
+               (looking-at (rx (* blank) "#+" (or "title" "author" "subtitle" "caption") ":" (* blank))))
+          (org-pretty-math--appearance-mark beg (match-end 0) ""))
          ((memq type '(src-block example-block export-block fixed-width)) nil)
+         ((and (memq 'prose features) (= beg end) (< end next)
+               (memq type '(paragraph headline special-block keyword section)))
+          (let ((ov (org-pretty-math--appearance-mark beg next nil '(:height 0.50))))
+            (overlay-put ov 'line-spacing 0)))
          ((or (and drawer (memq (if (eq (org-element-type drawer) 'drawer)
                                     'drawers 'properties) features))
               (and (memq 'comments features) (memq type '(comment comment-block)))
@@ -199,9 +257,9 @@
                               (string-match-p "^[[:blank:]]*\\(SETUPFILE\\|LATEX_.*\\)$" key))
                          (and (memq 'export features)
                               (string-match-p "^\\(OPTIONS\\|EXPORT_.*\\|SELECT_TAGS\\|EXCLUDE_TAGS\\|REQUIRED_TAGS\\|CITE_EXPORT\\)$" key))))))
-          (org-pretty-math--appearance-mark beg end ""))
+          (org-pretty-math--appearance-mark beg (if compact next end) ""))
          ((and block (memq 'blocks features))
-          (org-pretty-math--decorate-block block beg end))))))))
+          (org-pretty-math--decorate-block block beg end compact))))))))
 
 (defun org-pretty-math--appearance-fontify (start end)
   (save-match-data
@@ -221,11 +279,12 @@
 (defun org-pretty-math--appearance-change (beg end _len)
   (save-excursion
     (goto-char beg)
-    (let ((from (line-beginning-position)))
+    (let ((from (line-beginning-position (if (memq 'prose org-pretty-math-appearance-features) 0 1))))
       (goto-char end)
       (let* ((block (and (memq 'blocks org-pretty-math-appearance-features)
                          (org-element-lineage (org-element-at-point) 'special-block t)))
-             (to (or (and block (org-element-property :end block)) (line-end-position))))
+             (to (or (and block (org-element-property :end block))
+                     (min (point-max) (1+ (line-end-position))))))
         (remove-overlays from to 'org-pretty-math-appearance t)
         (jit-lock-refontify from to)))))
 
@@ -293,7 +352,7 @@
   (interactive
    (list (intern (completing-read
                   "Toggle: " '(blocks stars tags muted-tags preamble export
-                               properties drawers comments emphasis) nil t))))
+                               properties drawers comments emphasis metadata prose) nil t))))
   (setq-local org-pretty-math-appearance-features
               (if (memq feature org-pretty-math-appearance-features)
                   (remq feature org-pretty-math-appearance-features)

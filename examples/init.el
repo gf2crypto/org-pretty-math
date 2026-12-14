@@ -18,7 +18,7 @@ Hybrid can run LaTeX automatically.  Use it only with trusted documents."
 (defcustom org-pretty-math-default-profile 'minimal
   "Initial typography profile selected by `my/org-pretty-math-setup'."
   :group 'org-pretty-math-typography
-  :type '(choice (const minimal) (const classic) (const paper) (const book)
+  :type '(choice (const minimal) (const classic) (const paper) (const book) (const reading)
                  (symbol :tag "User profile")))
 
 (defun my/org-pretty-math-setup ()

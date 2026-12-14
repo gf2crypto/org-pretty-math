@@ -8,6 +8,62 @@
   (delq nil (mapcar (lambda (ov) (overlay-get ov 'org-pretty-math-label))
                     (overlays-in (point-min) (point-max)))))
 
+(ert-deftest opm-prose-only-joins-soft-breaks ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "Строка --- текст 1--3.\nВторая.\n\n"
+            "Разрыв. \\\\\nДальше.\n\\[x+y\\]\nПосле.\n"
+            "$$x=y$$\nКонец.\n\n"
+            "Код =a--b= и \\(a--b\\)\nвнутри абзаца.\n\n"
+            "Формула\n\\[\nx+y\n\\]\nотдельно.\n\n"
+            "- Пункт\n  продолжение\n- Дальше\n\n"
+            "#+begin_src text\n#+title: Пример\na--b\nc\n#+end_src\n")
+    (setq-local org-pretty-math-appearance-features '(prose metadata))
+    (org-pretty-math-appearance-mode 1)
+    (dotimes (_ 2)
+      (org-pretty-math--appearance-fontify 1 (point-max))
+      (should (equal (sort (opm-test-labels) #'string<) '(" " " " "–" "—"))))
+    (goto-char 1)
+    (search-forward "---")
+    (org-pretty-math--appearance-move)
+    (should-not (get-char-property (1- (point)) 'display))
+    (end-of-line)
+    (org-pretty-math--appearance-move)
+    (should (equal (get-char-property 8 'display) "—"))
+    (should (equal (get-char-property (point) 'display) " "))
+    (forward-char)
+    (insert "\n")
+    (jit-lock-fontify-now)
+    (should-not (get-char-property (- (point) 2) 'display))
+    (delete-char -1)
+    (jit-lock-fontify-now)
+    (should (equal (get-char-property (1- (point)) 'display) " "))))
+
+(ert-deftest opm-reading-metadata-preserves-export ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "#+title: Title\n#+language: en\n#+options: toc:nil\n"
+            "* Chapter :tag:\n:PROPERTIES:\n:CUSTOM_ID: chapter\n:END:\n"
+            "#+name: paragraph\n#+caption: Caption\n"
+            "First --- line.\nSecond line.\n")
+    (let* ((org-export-use-babel nil)
+           (org-latex-prefer-user-labels t)
+           (source (buffer-string))
+           (export (org-export-as 'latex nil nil t)))
+      (setq-local org-pretty-math-appearance-features '(metadata export prose stars tags))
+      (org-pretty-math-appearance-mode 1)
+      (org-pretty-math--appearance-fontify 1 (point-max))
+      (goto-char 1)
+      (dolist (text '("#+title: " "#+language: en\n" "#+options: toc:nil\n"
+                      "* " ":tag:" "#+name: paragraph\n" "#+caption: "))
+        (search-forward text)
+        (should (equal (get-char-property (1- (point)) 'display) "")))
+      (should-not (get-char-property (point) 'display))
+      (org-pretty-math--appearance-move)
+      (should-not (get-char-property (line-beginning-position) 'display))
+      (should (equal source (buffer-string)))
+      (should (equal export (org-export-as 'latex nil nil t))))))
+
 (ert-deftest opm-block-rules-boundaries-and-editing ()
   (with-temp-buffer
     (org-mode)

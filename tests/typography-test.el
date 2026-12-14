@@ -2,6 +2,42 @@
 
 (require 'math-test)
 (require 'org-pretty-math-typography)
+(require 'org-pretty-math-appearance)
+
+(ert-deftest opm-toggle-reading-restores-buffer ()
+  (dolist (active '(nil t))
+    (with-temp-buffer
+      (org-mode)
+      (insert "First.\nSecond.\n")
+      (setq-local display-line-numbers 'relative word-wrap nil truncate-lines t
+                  org-hide-emphasis-markers nil
+                  org-pretty-math-appearance-features '(blocks muted-tags))
+      (org-pretty-math-set-display 'pretty)
+      (when active
+        (org-pretty-math-appearance-mode 1)
+        (org-pretty-math-select-profile 'paper)
+        (org-pretty-math--adjust :text-height 205))
+      (let ((faces (copy-tree face-remapping-alist))
+            (tick (buffer-chars-modified-tick)))
+        (dotimes (_ 2)
+          (org-pretty-math-toggle-reading)
+          (should (eq org-pretty-math-profile 'reading))
+          (should (and org-pretty-math-appearance-mode word-wrap org-hide-emphasis-markers))
+          (should-not (or display-line-numbers truncate-lines))
+          (jit-lock-fontify-now)
+          (should (equal (get-char-property 7 'display) " "))
+          (org-pretty-math-toggle-reading)
+          (should (eq org-pretty-math-profile (if active 'paper 'minimal)))
+          (should (eq org-pretty-math-typography-mode active))
+          (should (eq org-pretty-math-appearance-mode active))
+          (should (equal org-pretty-math-appearance-features '(blocks muted-tags)))
+          (when active (should (= (plist-get org-pretty-math--settings :text-height) 205)))
+          (should (eq display-line-numbers 'relative))
+          (should truncate-lines)
+          (should-not (or word-wrap org-hide-emphasis-markers (get-char-property 7 'display)))
+          (should (eq org-pretty-math-display 'pretty))
+          (should (equal faces face-remapping-alist))
+          (should (= tick (buffer-chars-modified-tick))))))))
 
 (ert-deftest opm-font-fallback ()
   (let ((base "Frame font"))

@@ -9,6 +9,8 @@
 (require 'face-remap)
 (require 'seq)
 (declare-function olivetti-set-buffer-windows "olivetti")
+(declare-function org-pretty-math-appearance-mode "org-pretty-math-appearance" (&optional arg))
+(defvar org-pretty-math-appearance-mode)
 
 (defgroup org-pretty-math-typography nil
   "Optional local typography for Org buffers."
@@ -47,7 +49,19 @@
           :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
           :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.82
           :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.23 :body-width 74
-          :relation-space " " :muted t))
+          :relation-space " " :muted t)
+    (reading :text-font "STIX Two Text" :text-height 1.15
+             :heading-font "STIX Two Text" :heading-weights (bold) :heading-base default
+             :heading-heights (1.24 1.12 1.04 1.0)
+             :math-font "STIX Two Math" :math-variable-font "STIX Two Text"
+             :operator-font "STIX Two Text" :code-font "Victor Mono" :code-height 0.84
+             :script-scale 0.8 :script-minimum 0.67 :line-spacing 0.16 :body-width 64
+             :relation-space " " :muted t :line-numbers nil :wrap t
+             :appearance-features (blocks stars tags emphasis preamble export metadata prose)
+             :faces ((default :weight normal)
+                     (org-document-title :inherit default :weight bold :height 1.45)
+                     (org-document-info :inherit shadow :height 0.94)
+                     (org-link :underline nil))))
   "Default typography profiles before user customizations.")
 
 (defvar org-pretty-math-profiles (copy-tree org-pretty-math--builtin-profiles)
@@ -57,6 +71,8 @@
 (defvar-local org-pretty-math--settings nil)
 (defvar-local org-pretty-math--cookies nil)
 (defvar-local org-pretty-math--locals nil)
+(defvar-local org-pretty-math--appearance-was-on nil)
+(defvar-local org-pretty-math--before-reading nil)
 (defvar org-pretty-math-typography-mode)
 (defconst org-pretty-math--demo-file
   (expand-file-name "examples/typography-demo.org"
@@ -101,6 +117,8 @@ integers are absolute heights in tenths of a point, as in Emacs faces."
       (kill-local-variable (car entry))))
   (when (assq 'olivetti-body-width org-pretty-math--locals)
     (org-pretty-math--width-update))
+  (when (assq 'org-pretty-math-appearance-features org-pretty-math--locals)
+    (org-pretty-math-appearance-mode (if org-pretty-math--appearance-was-on 1 -1)))
   (setq org-pretty-math--cookies nil org-pretty-math--locals nil))
 
 (defun org-pretty-math--font (family sample)
@@ -142,7 +160,9 @@ Leave unspecified families alone, including those in the Minimal profile."
             (weight (or (nth index weights) (car (last weights)))))
         (org-pretty-math--remap (intern (format "org-level-%d" (1+ index)))
                                 title (and scale (list :height scale))
-                                (and weight (list :weight weight)))))
+                                (and weight (list :weight weight))
+                                (when-let* ((base (plist-get settings :heading-base)))
+                                  (list :inherit base)))))
     (org-pretty-math--remap 'org-pretty-math-symbol-face math)
     (org-pretty-math--remap 'org-pretty-math-variable-face variables)
     (org-pretty-math--remap 'org-pretty-math-operator-face operators)
@@ -176,6 +196,7 @@ Leave unspecified families alone, including those in the Minimal profile."
   (org-pretty-math--restore)
   (setq org-pretty-math--settings (copy-tree settings))
   (dolist (pair '((:line-spacing . line-spacing)
+                  (:line-numbers . display-line-numbers)
                   (:math-scale . org-pretty-math-scale)
                   (:mathscr-font . org-pretty-math-mathscr-font)
                   (:script-scale . org-pretty-math-script-scale)
@@ -186,10 +207,19 @@ Leave unspecified families alone, including those in the Minimal profile."
                   (:color-mode . org-pretty-math-color-mode)))
     (when (plist-member settings (car pair))
       (org-pretty-math--bind (cdr pair) (plist-get settings (car pair)))))
+  (when (plist-get settings :wrap)
+    (org-pretty-math--bind 'word-wrap t)
+    (org-pretty-math--bind 'truncate-lines nil))
+  (when (plist-member settings :appearance-features)
+    (require 'org-pretty-math-appearance)
+    (setq org-pretty-math--appearance-was-on org-pretty-math-appearance-mode)
+    (org-pretty-math--bind 'org-pretty-math-appearance-features
+                           (copy-sequence (plist-get settings :appearance-features)))
+    (org-pretty-math-appearance-mode 1))
+  (org-pretty-math--faces settings)
   (when (and (plist-get settings :body-width) (bound-and-true-p olivetti-mode))
     (org-pretty-math--bind 'olivetti-body-width (plist-get settings :body-width))
     (org-pretty-math--width-update))
-  (org-pretty-math--faces settings)
   (when org-pretty-math-mode (org-pretty-math--refresh)))
 
 (defun org-pretty-math--theme-faces (&rest _)
@@ -203,8 +233,12 @@ Leave unspecified families alone, including those in the Minimal profile."
 
 (defun org-pretty-math--typography-off ()
   (remove-hook 'change-major-mode-hook #'org-pretty-math--typography-off t)
+  ;; During a major mode change both minor modes are going away.
+  (when org-pretty-math-typography-mode
+    (setq org-pretty-math--appearance-was-on nil))
   (org-pretty-math--restore)
-  (setq org-pretty-math--settings nil org-pretty-math-profile 'minimal)
+  (setq org-pretty-math--settings nil org-pretty-math-profile 'minimal
+        org-pretty-math--before-reading nil)
   (when org-pretty-math-mode (org-pretty-math--refresh)))
 
 ;;;###autoload
@@ -228,12 +262,30 @@ Leave unspecified families alone, including those in the Minimal profile."
   "Apply NAME locally.  Only working profiles specify display and notation."
   (interactive (list (org-pretty-math--read-profile)))
   (unless (assq name org-pretty-math-profiles) (user-error "Unknown profile %s" name))
+  (unless (eq name org-pretty-math-profile)
+    (setq org-pretty-math--before-reading
+          (when (and (eq name 'reading) org-pretty-math-typography-mode)
+            (cons org-pretty-math-profile org-pretty-math--settings))))
   (setq org-pretty-math-profile name)
   (org-pretty-math-typography-mode 1)
   (when (plist-member org-pretty-math--settings :preamble)
     (org-pretty-math-select-preamble (plist-get org-pretty-math--settings :preamble)))
   (when-let* ((mode (plist-get org-pretty-math--settings :display)))
     (org-pretty-math-set-display mode)))
+
+;;;###autoload
+(defun org-pretty-math-toggle-reading ()
+  "Switch between Reading and the previous local typography settings."
+  (interactive)
+  (cond
+   ((not (eq org-pretty-math-profile 'reading))
+    (org-pretty-math-select-profile 'reading))
+   (org-pretty-math--before-reading
+    (let ((saved org-pretty-math--before-reading))
+      (setq org-pretty-math-profile (car saved)
+            org-pretty-math--before-reading nil)
+      (org-pretty-math--apply-typography (cdr saved))))
+   (t (org-pretty-math-reset-typography))))
 
 (defun org-pretty-math-create-profile (name &optional working)
   "Copy settings to NAME.  With WORKING include notation and display."
