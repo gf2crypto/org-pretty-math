@@ -6,6 +6,7 @@
 
 ;;; Code:
 (require 'org-pretty-math)
+(require 'color)
 (require 'face-remap)
 (require 'seq)
 (declare-function olivetti-set-buffer-windows "olivetti")
@@ -22,6 +23,10 @@
 (defcustom org-pretty-math-custom-faces nil
   "Face and attribute pairs to apply in custom color mode."
   :type '(alist :key-type face :value-type plist))
+(defcustom org-pretty-math-light-profiles '(paper book)
+  "Profiles that use a white page when the frame has a dark background.
+Set to nil to keep the theme everywhere.  Reselect the profile to apply."
+  :type '(repeat symbol))
 
 (defface org-pretty-math-metadata-face '((t :inherit shadow))
   "Org metadata and technical directives.")
@@ -111,6 +116,7 @@ integers are absolute heights in tenths of a point, as in Emacs faces."
     (olivetti-set-buffer-windows)))
 
 (defun org-pretty-math--restore ()
+  (setq org-pretty-math--page-foreground nil)
   (mapc #'face-remap-remove-relative org-pretty-math--cookies)
   (dolist (entry org-pretty-math--locals)
     (if (cadr entry) (set (car entry) (nth 2 entry))
@@ -141,6 +147,49 @@ Leave unspecified families alone, including those in the Minimal profile."
       (setq attrs (plist-put (copy-sequence attrs) :family
                              (plist-get (org-pretty-math--font family "") :family))))
     (org-pretty-math--remap (car spec) attrs)))
+
+(defun org-pretty-math--page-color (color lightness)
+  "Keep COLOR's hue but limit saturation and set HSL LIGHTNESS."
+  (when-let* ((rgb (and (stringp color) (color-name-to-rgb color)))
+              (hsl (apply #'color-rgb-to-hsl rgb)))
+    (apply #'color-rgb-to-hex
+           (color-hsl-to-rgb (car hsl) (min 0.65 (cadr hsl)) lightness))))
+
+(defun org-pretty-math--light-page ()
+  "Make the document light without enabling a frame-wide theme."
+  (let* ((win (get-buffer-window nil t))
+         (frame (if win (window-frame win) (selected-frame))))
+    (setq org-pretty-math--page-foreground
+          (and (memq org-pretty-math-profile org-pretty-math-light-profiles)
+               (display-graphic-p frame)
+               (eq (frame-parameter frame 'background-mode) 'dark)
+               (or (org-pretty-math--page-color (face-background 'default frame t) 0.12)
+                   "black")))
+    (when-let* ((ink org-pretty-math--page-foreground)
+                (muted (org-pretty-math--page-color ink 0.40))
+                (tint (org-pretty-math--page-color ink 0.96)))
+      (org-pretty-math--remap 'default (list :background "white" :foreground ink))
+      (org-pretty-math--remap 'org-hide '(:foreground "white"))
+      (dolist (face '(fringe olivetti-fringe line-number line-number-current-line
+                      org-block-begin-line org-block-end-line))
+        (org-pretty-math--remap face (list :background "white" :foreground muted)))
+      (dolist (face '(hl-line org-block org-modern-tag org-modern-done org-modern-date-active))
+        (org-pretty-math--remap face (list :background tint :foreground ink)))
+      (dolist (face '(shadow org-meta-line org-document-info-keyword org-tag
+                      org-special-keyword org-drawer org-property-value
+                      font-lock-comment-face font-lock-comment-delimiter-face))
+        (org-pretty-math--remap face (list :foreground muted)))
+      (dolist (face '(org-document-title org-document-info org-level-1 org-level-2
+                      org-level-3 org-level-4 org-level-5 org-level-6 org-level-7 org-level-8
+                      org-link org-table org-code org-verbatim org-latex-and-related
+                      org-formula org-date org-todo org-done org-footnote org-cite
+                      link success warning error font-lock-keyword-face font-lock-type-face
+                      font-lock-function-name-face font-lock-constant-face font-lock-string-face
+                      font-lock-variable-name-face font-lock-builtin-face font-lock-doc-face))
+        (when (facep face)
+          (let ((color (face-foreground face frame t)))
+            (org-pretty-math--remap
+             face (list :foreground (or (org-pretty-math--page-color color 0.30) ink)))))))))
 
 (defun org-pretty-math--faces (settings)
   (let* ((body (org-pretty-math--font (plist-get settings :text-font) "AaЯёж"))
@@ -182,10 +231,12 @@ Leave unspecified families alone, including those in the Minimal profile."
                          (cdr pair))
          (and muted (eq (car pair) 'org-tag) 'shadow)
          mono (and small (list :height small)))))
+    (org-pretty-math--light-page)
     (pcase org-pretty-math-color-mode
       ('monochrome
        (dolist (face org-pretty-math--math-faces)
-         (org-pretty-math--remap face (list :foreground (face-foreground 'default nil t)))))
+         (org-pretty-math--remap face (list :foreground (or org-pretty-math--page-foreground
+                                                            (face-foreground 'default nil t))))))
       ('custom
        (dolist (spec org-pretty-math-custom-faces)
          (org-pretty-math--remap-spec spec))))
@@ -193,10 +244,12 @@ Leave unspecified families alone, including those in the Minimal profile."
       (org-pretty-math--remap-spec spec))))
 
 (defun org-pretty-math--apply-typography (settings)
-  (let ((previous-script org-pretty-math-mathscr-font))
+  (let ((previous-script org-pretty-math-mathscr-font)
+        (previous-ink org-pretty-math--page-foreground))
     (org-pretty-math--install-typography settings)
     (when org-pretty-math-mode
-      (org-pretty-math--refresh (equal previous-script org-pretty-math-mathscr-font)))))
+      (org-pretty-math--refresh (and (equal previous-script org-pretty-math-mathscr-font)
+                                     (equal previous-ink org-pretty-math--page-foreground))))))
 
 (defun org-pretty-math--install-typography (settings)
   (org-pretty-math--restore)

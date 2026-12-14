@@ -26,6 +26,8 @@ When nil, only cache background previews in the current buffer."
 Called without arguments in the source buffer.  Return nil for no template.")
 
 (defvar-local org-pretty-math--preview-preamble nil)
+(defvar-local org-pretty-math--page-foreground nil
+  "Foreground of a local light page, or nil to follow the frame.")
 (defvar-local org-pretty-math--preview-refresh-time nil)
 (defvar-local org-pretty-math--preview-cache nil)
 (defvar-local org-pretty-math--preview-process nil)
@@ -165,8 +167,8 @@ Called without arguments in the source buffer.  Return nil for no template.")
                       nil "preview.svg" t 'silent)))))
 
 (defun org-pretty-math--preview-options ()
-  (let ((fg (plist-get org-format-latex-options :foreground))
-        (bg (plist-get org-format-latex-options :background)))
+  (let ((fg (or org-pretty-math--page-foreground (plist-get org-format-latex-options :foreground)))
+        (bg (unless org-pretty-math--page-foreground (plist-get org-format-latex-options :background))))
     (list :foreground (org-latex-color-format
                        (if (stringp fg) fg (face-foreground 'default nil t)))
           :background (if (and (stringp bg) (not (equal bg "Transparent")))

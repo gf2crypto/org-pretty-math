@@ -300,6 +300,9 @@ For equation and equation*, match the body without the outer environment."
   (org-pretty-math--clear keep-previews)
   (when (memq org-pretty-math-display '(pretty hybrid))
     (jit-lock-refontify)
+    ;; Realize the default face before char-displayable-p looks up a
+    ;; non-ASCII glyph.  On macOS the first redisplay may still be pending.
+    (when (and (not noninteractive) (display-graphic-p)) (face-font 'default))
     ;; Redisplay may reuse fontified text.  Do not depend on a new JIT
     ;; request for each line after tearing down the display overlays.
     (let ((windows (get-buffer-window-list nil nil 'visible)))
@@ -308,7 +311,7 @@ For equation and equation*, match the body without the outer environment."
         (dolist (win windows)
           (let* ((start (min (point-max) (max (point-min) (window-start win))))
                  ;; A window not yet displayed can report the buffer end.
-                 (end (min (window-end win)
+                 (end (min (or (window-end win) (point-max))
                            (save-excursion
                              (goto-char start)
                              (forward-line (window-body-height win))
