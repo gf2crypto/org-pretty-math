@@ -94,6 +94,21 @@
       (jit-lock-fontify-now)
       (should (equal (opm-test-strings) '("xy^{2}"))))))
 
+(ert-deftest opm-partial-jit-chunks-cross-display-delimiters ()
+  (dolist (pair '(("\\[" "\\]") ("$$" "$$") ("\\begin{equation}" "\\end{equation}")))
+    (with-temp-buffer
+      (org-mode)
+      (insert "Above.\n" (car pair) "\nx+y\n" (cadr pair) "\nBelow \\(z\\).\n")
+      (let ((org-pretty-math-time-budget nil))
+        (org-pretty-math-mode 1)
+        (dotimes (offset 3)
+          (org-pretty-math--clear)
+          (let ((beg (save-excursion (goto-char 1) (forward-line (1+ offset)) (point))))
+            (org-pretty-math--fontify beg (1+ beg)))
+          (should (equal (opm-test-strings) '("x+y")))
+          (org-pretty-math--fontify 1 (point-max))
+          (should (equal (opm-test-strings) '("x+y" "z"))))))))
+
 (ert-deftest opm-graphical-properties ()
   (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
     (let ((text (opm-test-draw "x^{q^{m-1}}" t)))
@@ -301,6 +316,21 @@
       (delete-overlay cover)
       (org-pretty-math--fontify 9 16)
       (should (equal (opm-test-strings) '("x" "y" "x"))))))
+
+(ert-deftest opm-unfold-invalidates-hidden-lines-below-window ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "* Heading\n" (make-string 80 ?\n) "Text \\(x\\).\n* Next\n")
+    (goto-char 1)
+    (org-pretty-math-mode 1)
+    (let ((cover (make-overlay (line-end-position) (point-max))))
+      (overlay-put cover 'invisible t)
+      (jit-lock-fontify-now)
+      (should-not (opm-test-strings))
+      (delete-overlay cover))
+    (org-pretty-math--cycle 'subtree)
+    (jit-lock-fontify-now)
+    (should (equal (opm-test-strings) '("x")))))
 
 (ert-deftest opm-paired-delimiters-and-accents ()
   (should (equal (opm-test-draw "\\left(\\bigl[x\\bigr]\\right)") "([x])"))

@@ -20,7 +20,7 @@
   "Lower subscripts by this fraction of the parent height."
   :type 'float)
 (defcustom org-pretty-math-scale 1.0
-  "Scale mathematical text relative to the surrounding text."
+  "Scale formula text and Hybrid math previews relative to the body font."
   :type 'float)
 (defcustom org-pretty-math-fraction-style 'compact
   "How to display fractions of letters and short integers.

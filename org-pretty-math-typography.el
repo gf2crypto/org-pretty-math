@@ -193,6 +193,12 @@ Leave unspecified families alone, including those in the Minimal profile."
       (org-pretty-math--remap-spec spec))))
 
 (defun org-pretty-math--apply-typography (settings)
+  (let ((previous-script org-pretty-math-mathscr-font))
+    (org-pretty-math--install-typography settings)
+    (when org-pretty-math-mode
+      (org-pretty-math--refresh (equal previous-script org-pretty-math-mathscr-font)))))
+
+(defun org-pretty-math--install-typography (settings)
   (org-pretty-math--restore)
   (setq org-pretty-math--settings (copy-tree settings))
   (dolist (pair '((:line-spacing . line-spacing)
@@ -219,8 +225,7 @@ Leave unspecified families alone, including those in the Minimal profile."
   (org-pretty-math--faces settings)
   (when (and (plist-get settings :body-width) (bound-and-true-p olivetti-mode))
     (org-pretty-math--bind 'olivetti-body-width (plist-get settings :body-width))
-    (org-pretty-math--width-update))
-  (when org-pretty-math-mode (org-pretty-math--refresh)))
+    (org-pretty-math--width-update)))
 
 (defun org-pretty-math--theme-faces (&rest _)
   ;; Both the fallback family and monochrome foreground can change.

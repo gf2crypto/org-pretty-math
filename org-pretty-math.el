@@ -42,7 +42,7 @@ Leave this off when editing untrusted documents."
   (rx (or "\n" (seq "\\" (or "begin" "sfrac"
                              "binom" "tbinom" "dbinom" "substack" "underbrace" "xrightarrow") word-end)))
   "Pattern identifying fragments to leave to Org in Hybrid.
-Org LaTeX environments are always complex."
+For equation and equation*, match the body without the outer environment."
   :group 'org-pretty-math :type 'regexp)
 
 (defun org-pretty-math--complex-p (value)
@@ -75,9 +75,20 @@ Org LaTeX environments are always complex."
     (cond
      ((and (eq (org-element-type item) 'latex-environment)
            (= beg (org-element-property :post-affiliated item)))
-      ;; Keep affiliated #+NAME and #+CAPTION keywords outside the image.
-      (org-pretty-math--preview-offer beg (+ beg (length (string-trim-right value))))
-      nil)
+      ;; Keep affiliated #+NAME and #+CAPTION outside either representation.
+      (let* ((end (+ beg (length (string-trim-right value))))
+             (case-fold-search nil)
+             (body (and (<= (length value) 4100)
+                        (string-match
+                         (rx string-start (* blank) "\\begin{" (group "equation" (? "*")) "}"
+                             (group (* anything)) "\\end{" (backref 1) "}" (* space) string-end)
+                         value)
+                        (string-trim (match-string-no-properties 2 value)))))
+        (if (and body (not (string-empty-p body)) (not (string-search "\n" body))
+                 (not (org-pretty-math--complex-p body)))
+            (list end body)
+          (org-pretty-math--preview-offer beg end)
+          nil)))
      ((and (eq (org-element-type item) 'latex-fragment)
            (= beg (org-element-property :begin item))
            value (string-match-p (rx string-start (or "\\(" "\\[" "$")) value))
@@ -107,6 +118,10 @@ Org LaTeX environments are always complex."
                                                  (list '- 'center (list half)))))))
 
 (defun org-pretty-math--recenter ()
+  "Refresh text alignment and image sizes after a buffer zoom."
+  (when-let* ((win (get-buffer-window nil t))
+              ((eq org-pretty-math-display 'hybrid)))
+    (org-pretty-math--preview-resize win))
   (save-restriction
     (widen)
     (dolist (ov (overlays-in (point-min) (point-max)))
@@ -127,7 +142,7 @@ Org LaTeX environments are always complex."
           (when (and org-pretty-math-center-display (display-graphic-p)
                      (save-excursion
                        (goto-char beg)
-                       (and (bolp) (looking-at-p (rx (or "\\[" "$$")))
+                       (and (bolp) (looking-at-p (rx (or "\\[" "$$" (seq (* blank) "\\begin{equation"))))
                             (progn (goto-char end) (looking-at-p "[ \t]*$")))))
             (org-pretty-math--center ov)))
       (org-pretty-math--preview-offer beg end))))
@@ -135,7 +150,7 @@ Org LaTeX environments are always complex."
 (defun org-pretty-math--schedule ()
   (when (and org-pretty-math--pending (not org-pretty-math--resume-timer))
     (setq org-pretty-math--resume-timer
-          (run-at-time 0.05 nil #'org-pretty-math--resume (current-buffer)))))
+          (run-at-time 0.01 nil #'org-pretty-math--resume (current-buffer)))))
 
 (defun org-pretty-math--resume (buffer)
   (when (buffer-live-p buffer)
@@ -165,17 +180,28 @@ Org LaTeX environments are always complex."
           (goto-char end)
           (setq end (line-end-position))
           (goto-char start)
-          (unless continuing (beginning-of-line))
-          (while (re-search-forward
-                  (if (eq org-pretty-math-display 'hybrid)
-                      (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
-                    (rx (or "\\(" "\\[" "$")))
-                  end t)
+          (unless continuing
+            (beginning-of-line)
+            ;; A JIT chunk or a newly exposed window can start in a formula
+            ;; whose opening delimiter is on the preceding line.
+            (unless (or (bobp) (and org-pretty-math-skip-hidden (invisible-p (point))))
+              (let* ((item (org-element-context))
+                     (beg (pcase (org-element-type item)
+                            ('latex-environment (org-element-property :post-affiliated item))
+                            ('latex-fragment (org-element-property :begin item)))))
+                (when (and beg (<= (point-min) beg) (< beg (point)))
+                  (goto-char beg)))))
+          ;; A complete formula may also extend past the requested end.
+          (while (and (< (point) end)
+                      (re-search-forward (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
+                                         end t))
             (let* ((beg (match-beginning 0))
                    (resume (point))
                    ;; A revealed fragment has no overlay to update.  Recheck
                    ;; its Org context on exit, not for each letter typed.
-                   (fragment (unless (or (and org-pretty-math-skip-hidden (invisible-p beg))
+                   (fragment (unless (or (get-char-property beg 'org-pretty-math)
+                                         (get-char-property beg 'org-pretty-math-hybrid)
+                                         (and org-pretty-math-skip-hidden (invisible-p beg))
                                          (and org-pretty-math--current
                                               (= beg (car org-pretty-math--current))
                                               (<= beg cursor)
@@ -197,10 +223,17 @@ Org LaTeX environments are always complex."
                 (goto-char end))))))))
   nil)
 
-(defun org-pretty-math--cycle (&rest _)
+(defun org-pretty-math--cycle (&optional state)
   (when org-pretty-math-skip-hidden
-    (dolist (window (get-buffer-window-list nil nil 'visible))
-      (jit-lock-refontify (window-start window) (window-end window t)))))
+    ;; JIT can mark hidden text fontified without rendering it.  Invalidate
+    ;; the whole newly opened region, including lines below the window.
+    (cond
+     ((eq state 'all) (jit-lock-refontify))
+     ((and (memq state '(children subtree)) (org-at-heading-p))
+      (jit-lock-refontify (line-beginning-position)
+                          (save-excursion (org-end-of-subtree t t))))
+     (t (dolist (window (get-buffer-window-list nil nil 'visible))
+          (jit-lock-refontify (window-start window) (window-end window t)))))))
 
 (defun org-pretty-math--move ()
   "Reveal the fragment at point and restore the one just left."
@@ -253,8 +286,8 @@ Org LaTeX environments are always complex."
   "Avoid a second, synchronous org-fragtog job with a different header."
   org-pretty-math-mode)
 
-(defun org-pretty-math--clear ()
-  (org-pretty-math--preview-clear)
+(defun org-pretty-math--clear (&optional keep-previews)
+  (unless keep-previews (org-pretty-math--preview-clear))
   (when org-pretty-math--resume-timer (cancel-timer org-pretty-math--resume-timer))
   (setq org-pretty-math--pending nil org-pretty-math--resume-timer nil)
   (setq org-pretty-math--current nil)
@@ -262,11 +295,29 @@ Org LaTeX environments are always complex."
     (widen)
     (remove-overlays (point-min) (point-max) 'org-pretty-math t)))
 
-(defun org-pretty-math--refresh ()
-  (org-pretty-math--clear)
+(defun org-pretty-math--refresh (&optional keep-previews)
+  "Refresh visible math first.  KEEP-PREVIEWS retains compatible SVG jobs."
+  (org-pretty-math--clear keep-previews)
   (when (memq org-pretty-math-display '(pretty hybrid))
     (jit-lock-refontify)
-    (org-pretty-math--fontify (point) (point))))
+    ;; Redisplay may reuse fontified text.  Do not depend on a new JIT
+    ;; request for each line after tearing down the display overlays.
+    (let ((windows (get-buffer-window-list nil nil 'visible)))
+      (if (not windows)
+          (org-pretty-math--fontify (point) (point))
+        (dolist (win windows)
+          (let* ((start (min (point-max) (max (point-min) (window-start win))))
+                 ;; A window not yet displayed can report the buffer end.
+                 (end (min (window-end win)
+                           (save-excursion
+                             (goto-char start)
+                             (forward-line (window-body-height win))
+                             (point)))))
+            (when (< start end)
+              (org-pretty-math--fontify start end))
+            (when (and keep-previews (memq #'org-pretty-math--preview-resize
+                                          window-size-change-functions))
+              (org-pretty-math--preview-resize win))))))))
 
 (defun org-pretty-math--reset-notation ()
   (when org-pretty-math-mode

@@ -4,6 +4,27 @@
 (require 'org-pretty-math-typography)
 (require 'org-pretty-math-appearance)
 
+(ert-deftest opm-switch-modes-refreshes-visible-lines ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (org-mode)
+      (insert "Above \\(a\\).\nCursor here.\nBelow \\(b\\) and \\(c\\).\n")
+      (goto-char 1)
+      (forward-line)
+      (let ((org-pretty-math-time-budget 0.0))
+        (org-pretty-math-set-display 'pretty)
+        (should org-pretty-math--pending))
+      (let ((org-pretty-math-time-budget nil))
+        (dolist (mode '(hybrid source pretty hybrid))
+          (org-pretty-math-set-display mode)
+          (dolist (profile '(book paper reading minimal))
+            (org-pretty-math-select-profile profile)
+            (should-not org-pretty-math--pending)
+            (should (equal (opm-test-strings) (unless (eq mode 'source) '("a" "b" "c"))))
+            (jit-lock-fontify-now)
+            (should (equal (opm-test-strings) (unless (eq mode 'source) '("a" "b" "c"))))))))))
+
 (ert-deftest opm-toggle-reading-restores-buffer ()
   (dolist (active '(nil t))
     (with-temp-buffer

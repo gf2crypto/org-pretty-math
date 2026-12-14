@@ -15,6 +15,7 @@
 (defvar org-pretty-math-mode)
 (defvar org-pretty-math-display)
 (defvar org-pretty-math-auto-preview)
+(defvar org-pretty-math-scale)
 (defcustom org-pretty-math-disk-cache t
   "Reuse and save Hybrid SVGs in `org-preview-latex-image-directory'.
 When nil, only cache background previews in the current buffer."
@@ -121,22 +122,30 @@ Called without arguments in the source buffer.  Return nil for no template.")
                    ((or "latex" "pdflatex") '("latex" "dvi"))
                    (_ (error "Unsupported LaTeX compiler"))))
          (proc (copy-tree (cdr (assq 'dvisvgm org-preview-latex-process-alist))))
+         (measure (not (eq (nth 5 data) 'figure)))
+         digit-height
          (header (concat "\\def\\pgfsysdriver{pgfsys-dvisvgm.def}\n"
                          (car data)
                          "\n\\RequirePackage{color}\n"
                          "\\ifdefined\\binom\\else\\RequirePackage{amsmath}\\fi\n"
-                         "\\AtBeginDocument{\\pagestyle{empty}\\thispagestyle{empty}}\n"))
+                         "\\AtBeginDocument{\\pagestyle{empty}\\thispagestyle{empty}}\n"
+                         (when measure
+                           "\\AtBeginDocument{\\begingroup\\setbox0=\\hbox{$1$}\\typeout{OPM-digit=\\the\\ht0}\\endgroup}\n")))
          ;; Run TeX where the source lives, including for ./ and ../ inputs.
          ;; Org generates a simple basename in the private job directory.
          (compile-tex
           (lambda (name)
             (let ((input (expand-file-name name))
                   (default-directory (or (nth 4 data) default-directory)))
-              (unless (zerop (apply #'call-process (car engine) nil nil nil
-                                    "-no-shell-escape" "-halt-on-error" "-interaction=nonstopmode"
-                                    (concat "-output-directory=" temporary-file-directory)
-                                    (append (cddr engine) (list input))))
-                (error "LaTeX preview failed")))))
+              (with-temp-buffer
+                (unless (zerop (apply #'call-process (car engine) nil t nil
+                                      "-no-shell-escape" "-halt-on-error" "-interaction=nonstopmode"
+                                      (concat "-output-directory=" temporary-file-directory)
+                                      (append (cddr engine) (list input))))
+                  (error "LaTeX preview failed"))
+                (goto-char (point-min))
+                (when (re-search-forward (rx bol "OPM-digit=" (group (+ (in "0-9."))) "pt") nil t)
+                  (setq digit-height (string-to-number (match-string 1))))))))
          (org-preview-latex-process-alist
           (list (cons 'dvisvgm
                       (org-combine-plists
@@ -145,7 +154,15 @@ Called without arguments in the source buffer.  Return nil for no template.")
                                   :latex-compiler compile-tex))))))
     (cl-letf (((symbol-function 'org-latex-color-format) #'identity))
       (org-create-formula-image (nth 2 data) (expand-file-name "preview.svg")
-                                (nth 3 data) t 'dvisvgm))))
+                                (nth 3 data) t 'dvisvgm))
+    ;; Store the reference in SVG units.  TeX uses 72.27 pt per inch,
+    ;; dvisvgm uses 72 bp.  Never scale a matrix by its total height.
+    (when (and digit-height (> digit-height 0))
+      (let ((scale (* (plist-get (nth 3 data) :scale)
+                      (or (car (plist-get proc :image-size-adjust)) 1.0))))
+        (write-region (format "\n<!-- opm-digit %.6f -->\n"
+                              (* digit-height scale (/ 72.0 72.27)))
+                      nil "preview.svg" t 'silent)))))
 
 (defun org-pretty-math--preview-options ()
   (let ((fg (plist-get org-format-latex-options :foreground))
@@ -171,22 +188,40 @@ Called without arguments in the source buffer.  Return nil for no template.")
                                 (line-number-display-width t)
                                 (* 2 (frame-char-width)))))))
 
-(defun org-pretty-math--preview-fit (image width)
-  "Limit IMAGE to WIDTH without changing the cached image descriptor."
-  (if (and width (eq (car-safe image) 'image)
-           (not (eql width (plist-get (cdr image) :max-width))))
-      (cons 'image (plist-put (copy-sequence (cdr image)) :max-width width))
-    image))
+(defun org-pretty-math--preview-digit (win)
+  "Measure the same digit and face used by the text renderer in WIN."
+  (when (and win (display-graphic-p (window-frame win)))
+    (let ((sample (propertize "1" 'face (list (list :height (float org-pretty-math-scale))
+                                               'org-pretty-math-number-face))))
+      (when-let* ((font (font-at 0 win sample))
+                  (glyph (aref (font-get-glyphs font 0 1 sample) 0))
+                  (height (aref glyph 7))
+                  ((> height 0)))
+        height))))
+
+(defun org-pretty-math--preview-fit (image width digit)
+  "Match IMAGE to DIGIT and cap its width without changing the cache."
+  (let* ((props (and (eq (car-safe image) 'image) (cdr image)))
+         (reference (plist-get props :opm-digit))
+         (scale (and reference digit (/ (float digit) reference))))
+    (if (and props (or (and width (not (eql width (plist-get props :max-width))))
+                       (and scale (not (eql scale (plist-get props :scale))))))
+        (let ((copy (copy-sequence props)))
+          (when width (setq copy (plist-put copy :max-width width)))
+          (when scale (setq copy (plist-put copy :scale scale)))
+          (cons 'image copy))
+      image)))
 
 (defun org-pretty-math--preview-resize (win)
   "Refit ready previews after WIN or its margins change."
   (with-current-buffer (window-buffer win)
     (save-restriction
       (widen)
-      (let ((width (org-pretty-math--preview-width)))
+      (let ((width (org-pretty-math--preview-width))
+            (digit (org-pretty-math--preview-digit win)))
         (dolist (ov (overlays-in (point-min) (point-max)))
           (when-let* ((image (overlay-get ov 'org-pretty-math-svg))
-                      (fitted (org-pretty-math--preview-fit image width))
+                      (fitted (org-pretty-math--preview-fit image width digit))
                       ((not (eq fitted image))))
             (overlay-put ov 'org-pretty-math-svg fitted)
             ;; Keep the source visible while editing the fragment.
@@ -196,7 +231,10 @@ Called without arguments in the source buffer.  Return nil for no template.")
 (defun org-pretty-math--preview-put (ov image)
   ;; Run after margin adjustments by modes such as Olivetti.
   (add-hook 'window-size-change-functions #'org-pretty-math--preview-resize 95 t)
-  (setq image (org-pretty-math--preview-fit image (org-pretty-math--preview-width)))
+  (setq image (org-pretty-math--preview-fit
+               image (org-pretty-math--preview-width)
+               (and (eq (car-safe image) 'image) (plist-get (cdr image) :opm-digit)
+                    (org-pretty-math--preview-digit (get-buffer-window nil t)))))
   (overlay-put ov 'org-pretty-math-hybrid 'ready)
   (overlay-put ov 'org-pretty-math-svg image)
   (if (org-pretty-math--preview-at-point-p ov)
@@ -228,17 +266,32 @@ Called without arguments in the source buffer.  Return nil for no template.")
               (when tmp (delete-file tmp)))))
       (file-error nil))))
 
+(defun org-pretty-math--preview-reference (bytes)
+  "Return the reference digit height as a fraction of the SVG view box."
+  (when (string-match (rx "<!-- opm-digit " (group (+ (in "0-9."))) " -->") bytes)
+    (let ((height (string-to-number (match-string 1 bytes))))
+      (when (and (> height 0)
+                 (string-match (rx "viewBox=" (any "'\"") (= 3 (+ (not space)) " ")
+                                   (group (+ (in "0-9."))) (any "'\"")) bytes))
+        (let ((box (string-to-number (match-string 1 bytes))))
+          (when (> box 0) (/ (float height) box)))))))
+
 (defun org-pretty-math--preview-ready (ov key path &optional destination)
   (let* ((bytes (with-temp-buffer
                   (set-buffer-multibyte nil)
                   (insert-file-contents-literally path)
                   (buffer-string)))
-         (image (create-image bytes 'svg t :ascent 'center)))
-    (unless (and image (string-match-p "<svg\\b" bytes) (string-search "</svg>" bytes)
+         (reference (org-pretty-math--preview-reference bytes))
+         (image (if reference (create-image bytes 'svg t :ascent 'center :scale 1.0)
+                  (create-image bytes 'svg t :ascent 'center)))
+         (size (and image (image-size image t))))
+    (unless (and size (string-match-p "<svg\\b" bytes) (string-search "</svg>" bytes)
                  (string-match-p (rx "<" (or "path" "use" "rect" "text" "polygon")) bytes)
-                 (let ((size (image-size image t)))
-                   (and (> (car size) 0) (> (cdr size) 0))))
+                 (> (car size) 0) (> (cdr size) 0))
       (error "Empty SVG"))
+    ;; SVG backends can map pt to a different number of device pixels.
+    (when reference
+      (setq image (cons 'image (cl-list* :opm-digit (* reference (cdr size)) (cdr image)))))
     (org-pretty-math--save-svg destination bytes)
     (when (>= (hash-table-count org-pretty-math--preview-cache) 128)
       (clrhash org-pretty-math--preview-cache))
@@ -322,17 +375,21 @@ Called without arguments in the source buffer.  Return nil for no template.")
              (eq (overlay-get ov 'org-pretty-math-hybrid) 'pending)
              (not (org-pretty-math--preview-at-point-p ov)))
     (let* ((context (org-pretty-math--preview-context))
-           (source (org-pretty-math--preview-source
-                    (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)))))
+           (raw (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)))
+           (source (org-pretty-math--preview-source raw)))
       (if (or (eq context 'failed) (not source))
           (overlay-put ov 'org-pretty-math-hybrid 'failed)
         (let* ((print-length nil) (print-level nil)
+               (figure (string-match-p
+                        (rx string-start (* space) (or "\\begin{figure}" "\\begin{tikzpicture}"))
+                        raw))
                (payload (encode-coding-string
                          (prin1-to-string
                           (append context (list source (org-pretty-math--preview-options)
-                                                (org-pretty-math--preview-base))))
+                                                (org-pretty-math--preview-base)
+                                                (when figure 'figure))))
                          'utf-8))
-               (key (secure-hash 'sha256 (concat "opm-dvisvgm-2:" payload)))
+               (key (secure-hash 'sha256 (concat "opm-dvisvgm-3:" payload)))
                (dir (org-pretty-math--preview-directory))
                (file (and dir (expand-file-name (concat "org-pretty-math_" key ".svg") dir))))
           (or (org-pretty-math--preview-restore ov key file)
