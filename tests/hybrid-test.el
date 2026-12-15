@@ -11,7 +11,7 @@
   (declare (indent 0))
   `(with-temp-buffer
      (org-mode)
-     (insert "A \\(x\\) B \\(\\frac{a}{b+1}\\) C.\n\n#+name: eq-test\n"
+     (insert "A \\(x\\) B \\(\\frac{a}{b+\\frac12}\\) C.\n\n#+name: eq-test\n"
              "\\begin{equation}\nx=1\n\\end{equation}\n\nD\n")
      (let* ((buffer-file-name (expand-file-name "test.org"))
             (org-pretty-math-preview-template-function nil)
@@ -194,13 +194,15 @@
       (org-pretty-math--fontify 1 (point-max))
       (should (= (length (opm-test-images)) 3)))))
 
-(ert-deftest opm-hybrid-simple-fractions-and-limits ()
+(ert-deftest opm-hybrid-fractions-and-limits ()
   (opm-test-preview-buffer
     (erase-buffer)
     (insert "A \\(\\sum\\limits_{i=1}^n x_i\\) B \\(\\frac1n\\) "
             "C \\(\\frac{x}{y+1}\\) D \\(\\binom{n}{2}\\).\n"
             "\\[\n  x=y\n\\]\n\n\\[\n x+y\n =z\n\\]\n")
-    (let ((text (buffer-string)))
+    (let* ((text (buffer-string))
+           (org-export-use-babel nil)
+           (export (org-export-as 'latex nil nil t)))
       (org-pretty-math-set-display 'hybrid)
       (should (eq org-pretty-math-fraction-style 'compact))
       (dolist (style '(compact linear nil default))
@@ -210,10 +212,12 @@
         (org-pretty-math--fontify 1 (point-max))
         (should (member "x=y" (opm-test-strings)))
         (should (member "∑i=1nxi" (opm-test-strings)))
-        (should (= (length (opm-test-images)) (if style 3 4)))
+        (should (= (length (opm-test-images)) (if style 2 4)))
         (when style
+          (should (member "x/(y+1)" (opm-test-strings)))
           (should (member (if (eq style 'linear) "1/n" "1⁄n") (opm-test-strings))))
-        (should (equal text (buffer-string)))))))
+        (should (equal text (buffer-string)))
+        (should (equal export (org-export-as 'latex nil nil t)))))))
 
 (ert-deftest opm-hybrid-audit-excludes-captions-and-code ()
   (with-temp-buffer

@@ -23,10 +23,11 @@
   "Scale formula text and Hybrid math previews relative to the body font."
   :type 'float)
 (defcustom org-pretty-math-fraction-style 'compact
-  "How to display fractions of letters and short integers.
+  "How to display fractions.
 Nil leaves them to LaTeX in Hybrid and shows source in Pretty.
-Compact uses a raised numerator and lowered denominator in graphical
-Emacs.  Linear uses a slash at normal size."
+Linear uses a slash at the surrounding size.  In graphical Emacs,
+compact also raises the numerator and lowers the denominator when
+both are single letters or short integers outside scripts."
   :type '(choice (const compact) (const linear) (const :tag "Source or LaTeX" nil)))
 (defcustom org-pretty-math-relation-space ""
   "Extra space on each side of a relation."
@@ -81,11 +82,49 @@ Nil preserves the source to distinguish mathscr from mathcal."
            (+ #x1D7CE (- char ?0)))
           (t (throw 'unsupported nil)))))
 
-(defun org-pretty-math--fraction-boundary-p (node)
+(defun org-pretty-math--compact-term-p (nodes)
+  "Whether NODES can be reduced to script size without losing detail."
+  (or (and (null (cdr nodes))
+           (memq (caar nodes) '(variable symbol))
+           (string-match-p (rx string-start alpha string-end) (cadar nodes)))
+      (and (<= 1 (length nodes) 4)
+           (cl-every (lambda (item)
+                       (and (eq (car item) 'literal)
+                            (string-match-p (rx string-start digit string-end) (cadr item))))
+                     nodes))))
+
+(defun org-pretty-math--fraction-atomic-p (nodes text)
+  "Can TEXT for NODES stand beside a slash without extra parentheses?
+Check visible delimiters after macro expansion.  In particular, the
+first and last parentheses in (a+b)(c+d) do not enclose the product."
+  ;; A spacing command such as \, is not a visible denominator.
+  (when (cl-every (lambda (c) (eq (get-char-code-property c 'general-category) 'Zs)) text)
+    (throw 'unsupported nil))
+  (let (stack end)
+    (dotimes (i (length text))
+      (let ((c (aref text i)))
+        (cond
+         ((memq c '(?\( ?\[ ?{ ?⟨ ?⌊ ?⌈))
+          (push (aref (cdr (assoc (string c) org-pretty-math--brackets)) 0) stack))
+         ((memq c '(?\) ?\] ?} ?⟩ ?⌋ ?⌉))
+          (unless (eq c (pop stack)) (throw 'unsupported nil))
+          (unless (or stack end) (setq end (1+ i)))))))
+    (when stack (throw 'unsupported nil))
+    (or (and (string-prefix-p "(" text) (eq end (length text)))
+        (string-match-p (rx string-start alnum string-end) text)
+        (and (cl-every (lambda (node) (eq (car node) 'literal)) nodes)
+             (string-match-p (rx string-start (+ digit) string-end) text))
+        (and (or (memq (caar nodes) '(variable root binomial))
+                 (and (memq (caar nodes) '(literal symbol))
+                      (string-match-p (rx string-start alnum string-end) (cadar nodes))))
+             (cl-every (lambda (node) (eq (car node) 'script)) (cdr nodes))))))
+
+(defun org-pretty-math--fraction-boundary-p (node before)
   "Whether NODE separates a fraction from a neighbouring term."
   (or (null node)
       (and (memq (car node) '(literal symbol))
-           (member (cadr node) '("=" "+" "-" "±" "∓" "≤" "≥" "<" ">" "≠" "≈" ",")))))
+           (or (member (cadr node) '("=" "+" "-" "±" "∓" "≤" "≥" "<" ">" "≠" "≈" ","))
+               (member (cadr node) (if before '("(" "[") '(")" "]")))))))
 
 (defconst org-pretty-math--spaced-relations
   '("=" "∈" "∉" "→" "≤" "≥" "≠" "<" ">" "≈" "≡" "⪯" "⪰" "≳" "≲" "≪̸" "≫̸" "≝"
@@ -96,9 +135,16 @@ Nil preserves the source to distinguish mathscr from mathcal."
 (defun org-pretty-math--render (tree &optional graphical)
   "Render TREE.  Use raised scripts when GRAPHICAL is non-nil."
   (catch 'unsupported
-    (let ((remaining 8192))
+    (let ((remaining 8192) in-fraction)
      (cl-labels
-        ((draw (nodes depth offset alphabet)
+        ((wrap (text depth offset)
+           (concat (draw '((literal "(")) depth offset nil) text
+                   (draw '((literal ")")) depth offset nil)))
+         (term (nodes depth offset)
+           (let ((text (draw nodes depth offset nil)))
+             (if (org-pretty-math--fraction-atomic-p nodes text) text
+               (wrap text depth offset))))
+         (draw (nodes depth offset alphabet &optional independent)
            (let ((tail (cons nil nodes))
                  (size (max org-pretty-math-script-minimum
                             (expt org-pretty-math-script-scale depth))))
@@ -126,22 +172,29 @@ Nil preserves the source to distinguish mathscr from mathcal."
                                    '((literal ")"))) depth offset alphabet))
                     ('fraction
                      (unless (and org-pretty-math-fraction-style (null alphabet)
-                                  (zerop depth))
+                                  (not in-fraction))
                        (throw 'unsupported nil))
-                     (let* ((compact (and graphical (eq org-pretty-math-fraction-style 'compact)))
-                            (level (if compact 1 0))
-                            (num (draw children level (if compact 0.32 0.0) nil))
-                            (den (draw (nth 3 node) level (if compact -0.16 0.0) nil))
-                            (slash (draw (if compact '((symbol "⁄")) '((literal "/"))) 0 0 nil))
-                            (ratio (concat num slash den)))
+                     (setq in-fraction t)
+                     (let* ((lower (nth 3 node))
+                            (compact (and graphical (zerop depth)
+                                          (eq org-pretty-math-fraction-style 'compact)
+                                          (org-pretty-math--compact-term-p children)
+                                          (org-pretty-math--compact-term-p lower)))
+                            (ratio (if compact
+                                       (concat (draw children 1 0.32 nil)
+                                               (draw '((symbol "⁄")) 0 0 nil)
+                                               (draw lower 1 -0.16 nil))
+                                     (concat (term children depth offset)
+                                             (draw '((literal "/")) depth offset nil)
+                                             (term lower depth offset)))))
+                       (setq in-fraction nil)
                        ;; A following power or adjacent factor must not look
                        ;; like part of the denominator or a mixed number.
-                       (if (and (eq nodes tree)
-                                (org-pretty-math--fraction-boundary-p previous)
-                                (org-pretty-math--fraction-boundary-p (cadr tail)))
+                       (if (and independent
+                                (org-pretty-math--fraction-boundary-p previous t)
+                                (org-pretty-math--fraction-boundary-p (cadr tail) nil))
                            ratio
-                         (concat (draw '((literal "(")) 0 0 nil) ratio
-                                 (draw '((literal ")")) 0 0 nil)))))
+                         (wrap ratio depth offset))))
                     ('binomial
                      ;; Use an explicit function name.  Protect commas inside
                      ;; either argument from becoming extra argument separators.
@@ -188,7 +241,7 @@ Nil preserves the source to distinguish mathscr from mathcal."
                             (delta (if up org-pretty-math-superscript-raise
                                      (- org-pretty-math-subscript-lower)))
                             (inner (draw children (1+ depth) (+ offset (* size delta))
-                                         alphabet)))
+                                         alphabet t)))
                        (if graphical inner (concat (string value) "{" inner "}"))))
                     (_
                      (let* ((roman (member alphabet '("mathrm" "symup")))
@@ -224,7 +277,7 @@ Nil preserves the source to distinguish mathscr from mathcal."
                          (setq face (cons 'bold (ensure-list face))))
                        (propertize text 'face face))))))
               nodes ""))))
-      (when tree (draw tree 0 0.0 nil))))))
+      (when tree (draw tree 0 0.0 nil t))))))
 
 (provide 'org-pretty-math-render)
 ;;; org-pretty-math-render.el ends here

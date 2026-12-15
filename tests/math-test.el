@@ -118,8 +118,7 @@
                     ("2\\frac ab x" . "2(a/b)x") ("\\frac ab^2" . "(a/b)^{2}")
                     ("1/\\frac{a}{b}" . "1/(a/b)") ("\\frac{\\alpha}{\\beta}" . "α/β")))
       (should (equal (opm-test-draw (car pair)) (cdr pair))))
-    (dolist (bad '("\\frac{1}{2x}" "\\frac{1}{n+1}" "\\frac{a+b}{c}" "\\frac{a_i}{n}"
-                   "\\frac{1}{\\frac23}" "\\frac{a}" "\\frac{}{2}" "\\frac12+\\bad"))
+    (dolist (bad '("\\frac{1}{\\frac23}" "\\frac{a}" "\\frac{}{2}" "\\frac12+\\bad"))
       (should-not (opm-test-draw bad)))
     (setq org-pretty-math-fraction-style 'compact)
     (cl-letf (((symbol-function 'char-displayable-p) #'always))
@@ -129,6 +128,43 @@
         (should-not (get-text-property 1 'display s))
         (should (< (cadr (get-text-property 2 'display s)) 0))))
     (should (equal (opm-test-draw "\\frac1n") "1/n"))))
+
+(ert-deftest opm-compound-fraction-grouping ()
+  (dolist (style '(compact linear))
+    (let ((org-pretty-math-fraction-style style))
+      (dolist (pair '(("\\frac{1}{2x}" . "1/(2x)")
+                      ("\\frac{1}{n+1}" . "1/(n+1)")
+                      ("\\tfrac{a+b}{c}" . "(a+b)/c")
+                      ("\\dfrac{a_i}{b_j^2}" . "a_{i}/b_{j}^{2}")
+                      ("\\frac{n-1}{n+1}^2" . "((n-1)/(n+1))^{2}")
+                      ("\\frac{a}{(b+c)(d-e)}" . "a/((b+c)(d-e))")
+                      ("\\frac{(a+b)}{\\left(n+1\\right)}" . "(a+b)/(n+1)")
+                      ("\\left(\\frac ab\\right)^2" . "(a/b)^{2}")
+                      ("2\\frac{-a}{b+c}x" . "2((-a)/(b+c))x")
+                      ("\\frac{1}{\\sqrt{n}}+\\frac{a/b}{c}" . "1/√(n)+(a/b)/c")
+                      ("x^{\\frac{1}{n+1}}" . "x^{1/(n+1)}")
+                      ("\\frac{a}{b}\\frac{c}{d}" . "(a/b)(c/d)")))
+        (should (equal (opm-test-draw (car pair)) (cdr pair))))
+      (dolist (bad '("\\frac{(x}{y)}" "\\frac{1}{(a+b]}" "\\frac{1}{\\,}"
+                     "\\frac{\\tfrac12}{n}" "\\frac{x^{\\frac12}}{a}"
+                     "\\frac{1}{n+\\unknown}"))
+        (should-not (opm-test-draw bad))))))
+
+(ert-deftest opm-compound-fraction-script-scale ()
+  (cl-letf (((symbol-function 'char-displayable-p) #'always))
+    (let* ((org-pretty-math-fraction-style 'compact)
+           (s (opm-test-draw "\\frac{x_i}{n+1}" t))
+           (power (opm-test-draw "x^{\\frac12}" t)))
+      (should (equal s "xi/(n+1)"))
+      (should (< (cadr (get-text-property 1 'display s)) 0))
+      (dolist (i '(0 2 3 4 5 6 7))
+        (should-not (get-text-property i 'display s)))
+      (should (equal power "x1/2"))
+      (dolist (i '(1 2 3))
+        (should (equal (get-text-property i 'display power)
+                       (list 'raise org-pretty-math-superscript-raise)))
+        (should (= (plist-get (car (get-text-property i 'face power)) :height)
+                   (* org-pretty-math-scale org-pretty-math-script-scale)))))))
 
 (ert-deftest opm-display-delimiters-on-separate-lines ()
   (with-temp-buffer
@@ -182,7 +218,7 @@
 
 (ert-deftest opm-unsupported-whole-fragment ()
   (dolist (body '("" "x^" "x^{}" "x^a^b" "x_{a" "x}" "a\\unknown{x}"
-                  "\\frac{1}{n+1}" "\\begin{align}a\\end{align}" "a\nb"
+                  "\\frac{1}{n+\\frac12}" "\\begin{align}a\\end{align}" "a\nb"
                   "\\mathbb" "\\text{\\unknown}" "{a+b}^2" "x%y" "^i"))
     (should-not (opm-test-draw body))))
 

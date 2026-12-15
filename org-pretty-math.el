@@ -332,7 +332,7 @@ For equation and equation*, match the body without the outer environment."
   "Set STYLE locally.  Use `default' to follow the global setting.
 Nil selects source in Pretty and LaTeX in Hybrid."
   (interactive
-   (list (pcase (completing-read "Simple fractions: "
+   (list (pcase (completing-read "Fractions: "
                                  '("compact" "linear" "latex" "default") nil t nil nil "default")
            ("compact" 'compact) ("linear" 'linear) ("default" 'default) ("latex" nil))))
   (pcase style

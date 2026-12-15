@@ -117,17 +117,6 @@
              (and (memq (car right) '(operator literal symbol))
                   (string-match-p (rx string-start alnum) (cadr right)))))))
 
-(defun org-pretty-math--fraction-term-p (nodes)
-  "Accept a single letter or a short unsigned integer, without scripts."
-  (or (and (null (cdr nodes))
-           (memq (caar nodes) '(variable symbol))
-           (string-match-p (rx string-start alpha string-end) (cadar nodes)))
-      (and (<= 1 (length nodes) 4)
-           (cl-every (lambda (item)
-                       (and (eq (car item) 'literal)
-                            (string-match-p (rx string-start digit string-end) (cadr item))))
-                     nodes))))
-
 (defun org-pretty-math--parse (body &optional stack parameters)
   "Return a tree for BODY or nil for an unsupported expression.
 STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
@@ -214,17 +203,9 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (fail))
                    '(symbol "≝")))
                 ((member name org-pretty-math--operators) (list 'operator name))
-                ((member name '("frac" "tfrac" "dfrac"))
-                 (let* ((upper (argument (1+ depth)))
-                        (lower (argument (1+ depth))))
-                   (unless (and (org-pretty-math--fraction-term-p upper)
-                                (org-pretty-math--fraction-term-p lower))
-                     (fail))
-                   (list 'fraction name upper lower)))
-                ((member name '("binom" "tbinom" "dbinom"))
-                 (let* ((upper (argument (1+ depth)))
-                        (lower (argument (1+ depth))))
-                   (list 'binomial name upper lower)))
+                ((member name '("frac" "tfrac" "dfrac" "binom" "tbinom" "dbinom"))
+                 (list (if (string-suffix-p "frac" name) 'fraction 'binomial)
+                       name (argument (1+ depth)) (argument (1+ depth))))
                 ((equal name "sqrt")
                  (space)
                  ;; An optional degree cannot be treated as the radicand.
