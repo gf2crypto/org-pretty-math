@@ -132,21 +132,47 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
     "↔" "⟷" "⟺" "⟹" "⟸" "⇝" "↪" "↩" "↠" "↞" "↕" "⇑" "⇓" "⇕" "↗" "↘" "↖" "↙")
   "Relations spaced according to `org-pretty-math-relation-space'.")
 
+(defun org-pretty-math--column-layout (rows measure gap)
+  "Return the block width and rows of (PADDING . TEXT) for rendered ROWS.
+MEASURE returns a width in the same units as GAP.  Each pair of columns
+meets at an alignment point.  Missing trailing cells take no space."
+  (let* ((columns (cl-loop for row in rows maximize (length row)))
+         (widths (make-vector columns 0))
+         (sizes (cl-loop for row in rows collect
+                         (cl-loop for text in row for i from 0
+                                  for w = (if (string-empty-p text) 0 (funcall measure text))
+                                  do (aset widths i (max w (aref widths i)))
+                                  collect w))))
+    (cons (+ (cl-reduce #'+ widths) (* gap (/ (1- columns) 2)))
+          (cl-loop for row in rows for ws in sizes collect
+                   (let ((pad 0) parts)
+                     (cl-loop for text in row for w in ws for i from 0
+                              for extra = (- (aref widths i) w) do
+                              (when (cl-evenp i)
+                                (unless (zerop i) (cl-incf pad gap))
+                                (cl-incf pad extra))
+                              (unless (string-empty-p text)
+                                (push (cons pad text) parts)
+                                (setq pad 0))
+                              (when (cl-oddp i) (cl-incf pad extra)))
+                     (nreverse parts))))))
+
 (defun org-pretty-math--join-rows (rows align graphical)
-  "Join rendered pairs in ROWS, keeping the alignment point for pixel layout."
-  (let ((width (when (and align (not graphical))
-                 (cl-loop for (left . _) in rows maximize (string-width left)))))
-    (mapconcat
-     (lambda (row)
-       (let* ((left (car row))
-              (line (concat left (cdr row))))
-         (when (string-empty-p line) (throw 'unsupported nil))
-         (cond (width (concat (make-string (- width (string-width left)) ?\s) line))
-               (align
-                (put-text-property 0 1 'org-pretty-math-align (length left) line)
-                line)
-               (t line))))
-     rows "\n")))
+  "Lay out ROWS in character columns and retain cells for pixel alignment."
+  (when (cl-some (lambda (row) (cl-every #'string-blank-p row)) rows)
+    (throw 'unsupported nil))
+  (if (not align)
+      (mapconcat #'car rows "\n")
+    (let ((lines (cdr (org-pretty-math--column-layout rows #'string-width 2))))
+      (mapconcat
+       (lambda (row)
+         (let ((line (mapconcat (lambda (part)
+                                  (concat (make-string (car part) ?\s) (cdr part)))
+                                (pop lines) "")))
+           (when graphical
+             (put-text-property 0 1 'org-pretty-math-cells row line))
+           line))
+       rows "\n"))))
 
 (defun org-pretty-math--render (tree &optional graphical)
   "Render TREE.  Use raised scripts when GRAPHICAL is non-nil."
@@ -175,8 +201,9 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
                     ('rows
                      (org-pretty-math--join-rows
                       (mapcar (lambda (row)
-                                (cons (draw (car row) depth offset nil (not value))
-                                      (draw (cdr row) depth offset nil (not value))))
+                                (mapcar (lambda (cell)
+                                          (draw cell depth offset nil (not value)))
+                                        row))
                               children)
                       value graphical))
                     ('sample

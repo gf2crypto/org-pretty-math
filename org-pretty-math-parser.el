@@ -118,35 +118,39 @@
                   (string-match-p (rx string-start alnum) (cadr right)))))))
 
 (defun org-pretty-math--parse-rows (body)
-  "Parse a complete display with at most one alignment point per row.
+  "Parse a complete display into rows of independently parsed cells.
 Each cell must be self-contained.  Share the outer expansion budget and
 reject the whole display if even one cell cannot be parsed."
   (when (string-match
          (rx string-start "\\begin{"
              (group (or (seq (or "align" "gather" "multline") (? "*"))
                         "aligned" "split" "gathered" "multlined"))
-             "}" (group (* nonl)) "\\end{" (backref 1) "}" string-end)
+             "}" (group (* nonl)) "\\end{" (backref 1) "}"
+             (* blank) (group (? (in ".,;"))) string-end)
          body)
     (let* ((name (match-string 1 body))
+           (suffix (match-string 3 body))
            (content (string-trim (match-string 2 body)))
-           (align (and (string-search "&" content)
-                       (member name '("align" "align*" "aligned" "split"))))
-           (lines (split-string (string-remove-suffix "\\\\" content)
+           (align (string-search "&" content))
+           (lines (split-string (concat (string-remove-suffix "\\\\" content) suffix)
                                 (regexp-quote "\\\\") nil "[ \t]+"))
            rows)
+      (when (and align (not (member name '("align" "align*" "aligned" "split"))))
+        (throw 'unsupported nil))
       (dolist (line lines)
         ;; Do not mistake an optional row distance or placement for math.
         (when (or (string-empty-p line) (string-match-p (rx string-start (in "[*")) line))
           (throw 'unsupported nil))
-        (let* ((cells (split-string line "&" nil "[ \t]+"))
-               (left (and (cdr cells) (car cells)))
-               (right (or (cadr cells) (car cells))))
-          (when (or (cddr cells) (and left (not align)))
-            (throw 'unsupported nil))
-          (let ((lhs (unless (or (null left) (string-empty-p left))
-                       (org-pretty-math--parse-sequence left nil nil)))
-                (rhs (org-pretty-math--parse-sequence right nil nil)))
-            (push (if (and align (null left)) (cons rhs nil) (cons lhs rhs)) rows))))
+        ;; Keep empty cells in && and leading &.  A separate equals sign
+        ;; in a three-cell row belongs to the right side of the equation.
+        (let ((cells (split-string line "&" nil "[ \t]+")))
+          (when (and (length= cells 3) (equal (cadr cells) "="))
+            (setq cells (list (car cells) (concat "=" (nth 2 cells)))))
+          (push (mapcar (lambda (cell)
+                          (unless (string-empty-p cell)
+                            (org-pretty-math--parse-sequence cell nil nil)))
+                        cells)
+                rows)))
       (list (list 'rows (and align t) (nreverse rows))))))
 
 (defun org-pretty-math--parse (body &optional stack parameters)

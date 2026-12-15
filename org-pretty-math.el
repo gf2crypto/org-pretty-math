@@ -106,26 +106,27 @@ Leave this off when editing untrusted documents."
   (propertize " " 'display (list 'space :align-to (list '- 'center (list half)))))
 
 (defun org-pretty-math--layout-rows (ov lines center measure)
-  "Align LINES at their ampersands and keep OV a single editing target."
-  (let* ((widths (mapcar measure lines))
-         (lefts (mapcar (lambda (line)
-                          (when-let* ((i (get-text-property 0 'org-pretty-math-align line)))
-                            (if (zerop i) 0 (funcall measure (substring line 0 i)))))
+  "Align LINES in pixels, keeping OV a single editing target."
+  (let* ((cells (mapcar (lambda (line) (get-text-property 0 'org-pretty-math-cells line))
                         lines))
-         (left (and (car lefts) (apply #'max lefts)))
-         (half (when left (/ (+ left (apply #'max (cl-mapcar #'- widths lefts))) 2)))
+         (layout (when (car cells)
+                   (org-pretty-math--column-layout
+                    cells measure (funcall measure (propertize "000" 'face 'org-pretty-math-number-face)))))
+         (rows (cdr layout))
          parts)
     ;; Emacs ignores replacing display specs inside a replacement string.
-    ;; Put the alignment spaces in the before-string instead.
-    (while lines
-      (let* ((line (pop lines)) (w (pop widths)) (l (pop lefts))
-             (indent (if left (- left l) 0)))
-        (cond (center
-               (push (org-pretty-math--center-space (if half (- half indent) (/ w 2))) parts))
-              ((> indent 0)
-               (push (propertize " " 'display (list 'space :width (list indent))) parts)))
-        (if lines (progn (push line parts) (push "\n" parts))
-          (overlay-put ov 'display line))))
+    ;; Keep all spacers in the before-string, including those on the last row.
+    (dolist (line lines)
+      (let ((row (if layout (pop rows) (list (cons 0 line)))))
+        (when parts (push "\n" parts))
+        (when center
+          (let ((width (if layout (car layout) (funcall measure line))))
+            (push (org-pretty-math--center-space (/ width 2)) parts)))
+        (dolist (cell row)
+          (when (> (car cell) 0)
+            (push (propertize " " 'display (list 'space :width (list (car cell)))) parts))
+          (push (cdr cell) parts))))
+    (overlay-put ov 'display (pop parts))
     (overlay-put ov 'before-string (apply #'concat (nreverse parts)))))
 
 (defun org-pretty-math--center (ov)

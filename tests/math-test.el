@@ -228,7 +228,9 @@
                     (format "\\begin{%s}a+\n b\\\\+c\\\\\\end{%s}" name name))
                    "a+b\n+c")))
   (dolist (bad '("\\begin{align}a&=1\\\\b&=\\unknown\\end{align}"
-                 "\\begin{align}a&=1&b&=2\\end{align}"
+                 "\\begin{align}a&=1&b&=\\unknown\\end{align}"
+                 "\\begin{align}a&=1\\\\&&\\end{align}"
+                 "\\begin{aligned}\\frac{x&y}{2}&=1\\end{aligned}"
                  "\\begin{align}a&=1\\\\[2pt]b&=2\\end{align}"
                  "\\begin{aligned}a&=1\\end{split}"
                  "\\begin{split}\\frac{x\\\\y}{2}\\end{split}"
@@ -236,6 +238,31 @@
                  "\\begin{aligned}x&=1\\end{aligned}+2"
                  "\\begin{aligned}a&=1\\\\\\begin{matrix}x\\end{matrix}\\end{aligned}"))
     (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-multiple-alignment-points ()
+  (dolist (name '("align" "align*" "aligned" "split"))
+    (should (equal (opm-test-draw
+                    (format "\\begin{%s}x&=123&y&=2\\\\abc&=1&x+y&=7\\\\z&=0\\end{%s}"
+                            name name))
+                   "  x=123    y=2\nabc=1    x+y=7\n  z=0")))
+  (should (equal (opm-test-draw
+                  "\\begin{equation*}\\begin{aligned}x &=& a+b\\\\x+y &=& 0\\\\\\end{aligned}.\\end{equation*}")
+                 "  x=a+b\nx+y=0."))
+  (should (equal (opm-test-draw
+                  "\\begin{aligned}&x=0&&y=1&&\\text{first}\\\\&x=10&&y=22&&\\text{second}\\end{aligned}")
+                 "x=0   y=1   first\nx=10  y=22  second"))
+  (should (equal (opm-test-draw
+                  "\\begin{align*}a&=1&b&=3&c&=4&d&=5\\\\xy&=22&x&=5\\end{align*}")
+                 " a=1   b=3  c=4  d=5\nxy=22  x=5")))
+
+(ert-deftest opm-align-proportional-columns ()
+  ;; Give single letters different widths and check both alignment points.
+  (let* ((rows '(("W" "=1" "i" "=2") ("i" "=300" "W" "=4")))
+         (measure (lambda (text) (cond ((equal text "W") 10) ((equal text "i") 3)
+                                       (t (* 5 (length text)))))))
+    (should (equal (org-pretty-math--column-layout rows measure 12)
+                   '(62 ((0 . "W") (0 . "=1") (29 . "i") (0 . "=2"))
+                        ((7 . "i") (0 . "=300") (12 . "W") (0 . "=4")))))))
 
 (ert-deftest opm-edit-middle-of-multiline-display ()
   (with-temp-buffer
