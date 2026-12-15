@@ -111,6 +111,35 @@
                "\\mathord{x+y}^2" "x{a+b}" "\\rm x" "\\operatorname*{a\\unknown}"))
     (should-not (opm-test-draw s))))
 
+(ert-deftest opm-nesting-labels-and-declarations ()
+  (dolist (entry '(("\\frac{\\frac12}{\\tfrac34}" . "(1/2)/(3/4)")
+                   ("\\frac{1}{n+\\frac12}" . "1/(n+(1/2))")
+                   ("\\frac{x^{\\frac12}}{a}" . "x^{1/2}/a")
+                   ("\\sfrac{1}{\\sfrac12}" . "1/(1/2)")
+                   ("\\mathcal{A'}" . "𝒜′")
+                   ("\\symbfit{\\sigma^{-1}}" . "𝝈^{−𝟏}")
+                   ("\\mathop{\\boldsymbol{\\mathrm{coeff}}}(x)" . "coeff(x)")
+                   ("\\textsc{Solve}\\textsf{A}\\texttt{B}\\textrm{C}\\mbox{D}" . "SOLVEABC D")
+                   ("\\begin{aligned}y={}&x\\\\&{}+z\\end{aligned}" . "y=x\n  +z")
+                   ("\\boxed{x}\\label{eq:test}\\qedhere" . "⟦x⟧□")
+                   ("x\\qed" . "x□")))
+    (should (equal (opm-test-draw (car entry)) (cdr entry))))
+  (let ((org-pretty-math-fraction-style nil))
+    (should-not (opm-test-draw "\\frac{1}{\\frac12}")))
+  (cl-letf (((symbol-function 'char-displayable-p) #'always))
+    (let ((s (opm-test-draw "{\\color{red}ab}c\\pmb{x}\\textcolor{blue!60!black}{y}" t)))
+      (should (equal s "abcxy"))
+      (should (member '(:foreground "#ff0000") (get-text-property 1 'face s)))
+      (should-not (member '(:foreground "#ff0000") (get-text-property 2 'face s)))
+      (should (memq 'bold (get-text-property 3 'face s)))
+      (should (member '(:foreground "#000099") (get-text-property 4 'face s))))
+    (let ((s (opm-test-draw "a{\\small b}c" t)))
+      (should (member '(:height 0.9) (get-text-property 1 'face s)))
+      (should-not (member '(:height 0.9) (get-text-property 2 'face s)))))
+  (dolist (bad '("\\label{alone}" "x\\label{\\bad}" "\\textcolor{unknown}{x}"
+                 "\\color{red!105}x" "\\mathop{\\bad}" "\\boxed{}" "\\pmb"))
+    (should-not (opm-test-draw bad))))
+
 (ert-deftest opm-simple-fraction-styles ()
   (let ((org-pretty-math-fraction-style 'linear))
     (dolist (pair '(("\\tfrac18" . "1/8") ("\\dfrac{25}{100}" . "25/100")
@@ -118,7 +147,7 @@
                     ("2\\frac ab x" . "2(a/b)x") ("\\frac ab^2" . "(a/b)^{2}")
                     ("1/\\frac{a}{b}" . "1/(a/b)") ("\\frac{\\alpha}{\\beta}" . "α/β")))
       (should (equal (opm-test-draw (car pair)) (cdr pair))))
-    (dolist (bad '("\\frac{1}{\\frac23}" "\\frac{a}" "\\frac{}{2}" "\\frac12+\\bad"))
+    (dolist (bad '("\\frac{1}{\\frac2}" "\\frac{a}" "\\frac{}{2}" "\\frac12+\\bad"))
       (should-not (opm-test-draw bad)))
     (setq org-pretty-math-fraction-style 'compact)
     (cl-letf (((symbol-function 'char-displayable-p) #'always))
@@ -140,7 +169,7 @@
         (should (equal (opm-test-draw "\\frac{1}{N^{\\sfrac14}}")
                        (and style "1/N^{1/4}"))))))
   (dolist (bad '("\\sfrac{a}" "\\sfrac[custom]{1}{2}" "\\sfrac{1}[:]{2}"
-                 "\\sfrac{1}{\\unknown}" "\\sfrac{1}{\\sfrac12}"))
+                 "\\sfrac{1}{\\unknown}" "\\sfrac{1}{\\sfrac{}{2}}"))
     (should-not (opm-test-draw bad))))
 
 (ert-deftest opm-compound-fraction-grouping ()
@@ -160,7 +189,7 @@
                       ("\\frac{a}{b}\\frac{c}{d}" . "(a/b)(c/d)")))
         (should (equal (opm-test-draw (car pair)) (cdr pair))))
       (dolist (bad '("\\frac{(x}{y)}" "\\frac{1}{(a+b]}" "\\frac{1}{\\,}"
-                     "\\frac{\\tfrac12}{n}" "\\frac{x^{\\frac12}}{a}"
+                     "\\frac{\\tfrac12}{}" "\\frac{x^{\\frac1}}{a}"
                      "\\frac{1}{n+\\unknown}"))
         (should-not (opm-test-draw bad))))))
 
@@ -454,7 +483,7 @@
 
 (ert-deftest opm-unsupported-whole-fragment ()
   (dolist (body '("" "x^" "x^{}" "x^a^b" "x_{a" "x}" "a\\unknown{x}"
-                  "\\frac{1}{n+\\frac12}" "\\begin{array}a\\end{array}" "a\n\nb"
+                  "\\frac{1}{n+\\frac{}{2}}" "\\begin{array}a\\end{array}" "a\n\nb"
                   "\\mathbb" "\\text{\\unknown}" "{a+b}^2" "x%y" "^i"))
     (should-not (opm-test-draw body))))
 

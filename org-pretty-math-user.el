@@ -3,6 +3,12 @@
 ;;; Code:
 (require 'org-pretty-math-registry)
 (require 'org-pretty-math-auto)
+(require 'org-pretty-math-render)
+
+;; Palette of the course slides in pres_header.sty.
+(dolist (entry '(("Secondary" . "#2563EB") ("Accent" . "#F59E0B") ("Muted" . "#6B7280")))
+  (unless (assoc (car entry) org-pretty-math-colors)
+    (push entry org-pretty-math-colors)))
 
 (declare-function my/paper--templates "paper-export" (beamer))
 (declare-function my/paper--source-beamer-p "paper-export" ())

@@ -2,6 +2,7 @@
 
 ;;; Code:
 (require 'org-pretty-math-parser)
+(require 'color)
 
 (defgroup org-pretty-math nil
   "Display mathematical notation in Org buffers."
@@ -32,6 +33,49 @@ both are single letters or short integers outside scripts."
 (defcustom org-pretty-math-relation-space ""
   "Extra space on each side of a relation."
   :type 'string)
+(defcustom org-pretty-math-colors nil
+  "Additional xcolor names mapped to six-digit RGB strings."
+  :type '(alist :key-type string :value-type string))
+
+(defun org-pretty-math--rgb (name)
+  (let ((hex (or (cdr (assoc name org-pretty-math-colors))
+                 (cdr (assoc name '(("black" . "#000000") ("white" . "#ffffff")
+                                    ("red" . "#ff0000") ("green" . "#00ff00")
+                                    ("blue" . "#0000ff") ("cyan" . "#00ffff")
+                                    ("magenta" . "#ff00ff") ("yellow" . "#ffff00")
+                                    ("orange" . "#ff8000") ("gray" . "#808080")
+                                    ("purple" . "#bf0040") ("violet" . "#800080")))))))
+    (unless (and hex (string-match-p (rx string-start "#" (repeat 6 xdigit) string-end) hex))
+      (throw 'unsupported nil))
+    (mapcar (lambda (i) (/ (string-to-number (substring hex i (+ i 2)) 16) 255.0))
+            '(1 3 5))))
+
+(defun org-pretty-math--color (spec &optional background)
+  "Resolve a literal name or a single xcolor mix in SPEC."
+  (pcase-let* ((`(,a ,percent ,b) (split-string spec "!"))
+               (weight (if percent (/ (string-to-number percent) 100.0) 1.0)))
+    (when (> weight 1) (throw 'unsupported nil))
+    (let ((rgb (cl-mapcar (lambda (x y) (+ (* weight x) (* (- 1 weight) y)))
+                          (org-pretty-math--rgb a)
+                          (org-pretty-math--rgb (or b "white")))))
+      (if background
+          (list :background (apply #'color-rgb-to-hex (append rgb '(2)))
+                :foreground (if (> (apply #'+ rgb) 1.5) "black" "white"))
+        (list :foreground (apply #'color-rgb-to-hex (append rgb '(2))))))))
+
+(defun org-pretty-math--style-face (style)
+  (pcase style
+    (`(color . ,name) (org-pretty-math--color name))
+    ("normalcolor" '(:inherit default))
+    ("pmb" 'bold)
+    ("boxed" '(:box t))
+    ("texttt" 'fixed-pitch)
+    ("textsf" 'variable-pitch)
+    ("textsc" '(:slant normal))
+    (_ (list :height (or (cdr (assoc style '(("small" . 0.9) ("footnotesize" . 0.8)
+                                             ("scriptsize" . 0.7) ("scriptstyle" . 0.7)
+                                             ("scriptscriptstyle" . 0.55)
+                                             ("large" . 1.2) ("Large" . 1.44)))) 1.0)))))
 (defcustom org-pretty-math-mathscr-font nil
   "Distinct script family with Latin letters at ASCII positions.
 Nil preserves the source to distinguish mathscr from mathcal."
@@ -70,6 +114,8 @@ Nil preserves the source to distinguish mathscr from mathcal."
   (let* ((spec (assoc alphabet org-pretty-math--alphabets))
          (special (cl-position char (nth 4 spec))))
     (cond (special (aref (nth 3 spec) special))
+          ((= char ?-) ?−)
+          ((= char ?') ?′)
           ;; Preserve the looped shape of \ell, distinct from bold italic l.
           ((and (eq char ?ℓ) (member alphabet '("boldsymbol" "symbfit"))) ?𝓵)
           ((and spec (<= ?A char ?Z)) (+ (nth 1 spec) (- char ?A)))
@@ -542,7 +588,7 @@ Use compact matrices and labelled arrows when INLINE."
            (concat (draw '((literal "(")) depth offset nil) text
                    (draw '((literal ")")) depth offset nil)))
          (term (nodes depth offset)
-           (let ((text (draw nodes depth offset nil)))
+           (let ((text (draw nodes depth offset nil (and (length= nodes 1) (eq (caar nodes) 'fraction)))))
              (if (org-pretty-math--fraction-atomic-p nodes text) text
                (wrap text depth offset))))
          (draw (nodes depth offset alphabet &optional independent)
@@ -556,6 +602,17 @@ Use compact matrices and labelled arrows when INLINE."
                       (previous (car tail)))
                   (setq tail (cdr tail))
                   (pcase kind
+                    ('mathop (draw children depth offset alphabet))
+                    ('style
+                     (let ((s (draw children depth offset alphabet)))
+                       (when (string-blank-p s) (throw 'unsupported nil))
+                       (when (equal value "textsc")
+                         (dotimes (i (length s))
+                           (unless (eq (aref s i) (upcase (aref s i)))
+                             (aset s i (upcase (aref s i)))
+                             (add-face-text-property i (1+ i) '(:height 0.8) nil s))))
+                       (add-face-text-property 0 (length s) (org-pretty-math--style-face value) nil s)
+                       (if (and (not graphical) (equal value "boxed")) (concat "⟦" s "⟧") s)))
                     ('group (draw children depth offset alphabet))
                     ('alert
                      (let ((text (draw children depth offset alphabet)))
@@ -605,13 +662,11 @@ Use compact matrices and labelled arrows when INLINE."
                      (draw (append '((symbol "√") (literal "(")) children
                                    '((literal ")"))) depth offset alphabet))
                     ('fraction
-                     (unless (and org-pretty-math-fraction-style (null alphabet)
-                                  (or (not in-fraction)
-                                      (and (equal value "sfrac") (> depth 0))))
+                     (unless (and org-pretty-math-fraction-style (null alphabet))
                        (throw 'unsupported nil))
                      (let* ((outer in-fraction)
                             (lower (nth 3 node))
-                            (compact (and graphical (zerop depth)
+                            (compact (and graphical (not outer) (zerop depth)
                                           (eq org-pretty-math-fraction-style 'compact)
                                           (org-pretty-math--compact-term-p children)
                                           (org-pretty-math--compact-term-p lower)))
@@ -659,9 +714,15 @@ Use compact matrices and labelled arrows when INLINE."
                            result))
                         (t (throw 'unsupported nil)))))
                     ('alphabet
-                     (when alphabet (throw 'unsupported nil))
-                     (if (not (equal value "mathscr"))
-                         (draw children depth offset value)
+                     (cond
+                      ((and (member alphabet '("boldsymbol" "symbfit" "mathbf"))
+                            (member value '("mathrm" "symup" "mathsf" "mathtt")))
+                       (let ((s (draw children depth offset value)))
+                         (add-face-text-property 0 (length s) 'bold nil s)
+                         s))
+                      ((not (equal value "mathscr"))
+                       (draw children depth offset value))
+                      (t
                        (let* ((inner (draw children depth offset "mathrm"))
                               (family org-pretty-math-mathscr-font)
                               (entity (and graphical family
@@ -672,7 +733,7 @@ Use compact matrices and labelled arrows when INLINE."
                            (throw 'unsupported nil))
                          (add-face-text-property 0 (length inner)
                                                  (list :family family :slant 'normal) nil inner)
-                         inner)))
+                         inner))))
                     ('script
                      (let* ((up (= value ?^))
                             (delta (if up org-pretty-math-superscript-raise

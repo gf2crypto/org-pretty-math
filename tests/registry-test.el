@@ -43,6 +43,7 @@
     (org-pretty-math-select-preamble 'crypto-slides)
     (should (equal (opm-test-draw "\\Verify(x)") "Vrfy(x)"))
     (org-pretty-math-select-preamble 'book)
+    (should (equal (opm-test-draw "\\Pr{}{A}+\\Exp{}{x}") "Pr[A]+E[x]"))
     (should (equal (opm-test-draw "\\Pr{i}{A}") "Pr_{i}[A]"))
     (should-not (opm-test-draw "\\gatr"))))
 

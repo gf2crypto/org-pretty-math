@@ -11,7 +11,7 @@
   (declare (indent 0))
   `(with-temp-buffer
      (org-mode)
-     (insert "A \\(x\\) B \\(\\frac{a}{b+\\frac12}\\) C.\n\n#+name: eq-test\n"
+     (insert "A \\(x\\) B \\(\\frac{a}{b+\\unknown}\\) C.\n\n#+name: eq-test\n"
              "\\begin{equation}\nx=1\n\\end{equation}\n\nD\n")
      (let* ((buffer-file-name (expand-file-name "test.org"))
             (org-pretty-math-preview-template-function nil)
