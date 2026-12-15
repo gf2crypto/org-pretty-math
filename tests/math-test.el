@@ -239,6 +239,48 @@
                  "\\begin{aligned}a&=1\\\\\\begin{matrix}x\\end{pmatrix}\\end{aligned}"))
     (should-not (opm-test-draw bad))))
 
+(ert-deftest opm-array-alignment-and-rules ()
+  (should (equal (opm-test-draw
+                  (concat "\\begin{array}{|l|c|r|}\\hline a&b&c\\\\\\hline\n"
+                          "abc&def&ghi\\\\\\hline\\end{array}"))
+                 (concat "┌─────┬─────┬─────┐\n"
+                         "│ a   │  b  │   c │\n"
+                         "├─────┼─────┼─────┤\n"
+                         "│ abc │ def │ ghi │\n"
+                         "└─────┴─────┴─────┘")))
+  (should (equal (opm-test-draw "\\begin{array}{l||r}x&y\\\\\\hline aa&bbb\\end{array}")
+                 "x  ║   y\n───╫────\naa ║ bbb"))
+  (should (equal (opm-test-draw
+                  "\\begin{array}{c|*{3}{c}}i&0&1&2\\\\\\cline{2-3}x&a&b&c\\end{array}")
+                 "i │ 0  1  2\n  ├──────\nx │ a  b  c"))
+  (should (equal (opm-test-draw
+                  "\\begin{array}{c|c|c|c}a&b&c&d\\\\\\cline{1-1}\\cline{3-4}x&y&z&q\\end{array}")
+                 "a │ b │ c │ d\n──┤   ├───┼──\nx │ y │ z │ q"))
+  (should (equal (opm-test-draw "\\begin{array}{*{2}{l *{2}{c|}}}a&b&c&d&e&f\\end{array}")
+                 (opm-test-draw "\\begin{array}{lc|c|lc|c|}a&b&c&d&e&f\\end{array}"))))
+
+(ert-deftest opm-array-wrappers-and-nesting ()
+  (let ((body "\\left(\\begin{array}{cc|c}1&0&1\\\\0&1&1\\end{array}\\right)"))
+    (should (equal (opm-test-draw body) "⎛1  0 │ 1⎞\n⎝0  1 │ 1⎠"))
+    (should (equal (org-pretty-math--render (org-pretty-math--parse body) nil t)
+                   "(1, 0 │ 1; 0, 1 │ 1)")))
+  (should (equal (opm-test-draw "\\left\\{\\begin{array}{@{}l@{}}1\\\\[3pt]2\\end{array}\\right.")
+                 "⎧1\n⎨\n⎩2"))
+  (should (equal (opm-test-draw
+                  "\\begin{array}{c|c}a&\\begin{pmatrix}1\\\\2\\end{pmatrix}\\\\b&c\\end{array}")
+                 "a │ ⎛1⎞\n  │ ⎝2⎠\nb │  c"))
+  (cl-letf (((symbol-function 'char-displayable-p) (lambda (c) (/= c ?─))))
+    (should-not (opm-test-draw "\\begin{array}{c}\\hline 1\\end{array}" t))))
+
+(ert-deftest opm-array-rejects-invalid-and-unsupported-markup ()
+  (dolist (body '("{}a" "{|}a" "{c|||c}a&b" "{c}a&b" "{c}a&"
+                  "{*{0}{r}}1" "{*{-1}{l}}1" "{*{9999}{*{9999}{c}}}1"
+                  "{*{99999999999999999999}{c}}1" "{*{2}{l}1" "{c@{x}r}a&b"
+                  "{c}\\hlineextra x" "{c}x\\hline" "{c}x\\\\[2em]y"
+                  "{cc}\\cline{0-1}a&b" "{cc}\\cline{2-1}a&b" "{cc}\\cline{1-3}a&b"
+                  "{cc}\\multicolumn{2}{c}{xy}" "{cc}a&\\unknown"))
+    (should-not (opm-test-draw (concat "\\begin{array}" body "\\end{array}")))))
+
 (ert-deftest opm-matrix-cells-and-fences ()
   (dolist (pair '(("A=\\begin{pmatrix}1&20\\\\3&4\\end{pmatrix}."
                    . "A=⎛1 20⎞.\n  ⎝3 4 ⎠")

@@ -119,17 +119,22 @@ Leave this off when editing untrusted documents."
                    (org-pretty-math--column-layout
                     cells measure (funcall measure (propertize "000" 'face 'org-pretty-math-number-face))))))
          (rows (cdr layout))
+         (spacing 0)
          parts)
     ;; Emacs ignores replacing display specs inside a replacement string.
     ;; Keep all spacers in the before-string, including those on the last row.
     (dolist (line lines)
       (let ((row (if layout (pop rows) (list (cons 0 line)))))
         (when parts
-          (push (if grid (propertize "\n" 'line-spacing 0 'face 'default) "\n") parts))
+          (push (if grid (propertize "\n" 'line-spacing spacing 'face 'default) "\n") parts)
+          (setq spacing 0))
         (when center
           (let ((width (if layout (car layout) (funcall measure line))))
             (push (org-pretty-math--center-space (/ width 2)) parts)))
         (dolist (cell row)
+          (when-let* ((pt (get-text-property 0 'org-pretty-math-row-space (cdr cell))))
+            ;; Scale a TeX point interval with the surrounding font.
+            (setq spacing (max spacing (/ pt 12.0))))
           (when (> (car cell) 0)
             (push (propertize " " 'display (list 'space :width (list (car cell)))) parts))
           (push (cdr cell) parts))))
