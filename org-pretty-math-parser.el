@@ -96,8 +96,8 @@
       (assoc name org-pretty-math--accents)
       (cl-some (lambda (sizes) (member name sizes)) org-pretty-math--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
-                     "frac" "tfrac" "dfrac" "begin" "end" "\\" "hline" "cline"
-                     "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod"
+                     "frac" "tfrac" "dfrac" "sfrac" "begin" "end" "\\" "hline" "cline" "multicolumn"
+                     "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod" "alert"
                      "limits" "nolimits" "liminf" "limsup"
                      "big" "Big" "not" "!"))))
 
@@ -123,7 +123,10 @@
   "Math environments whose cells form a rectangular block.")
 
 (cl-defstruct (org-pretty-math--array (:constructor org-pretty-math--make-array))
-  columns bars rules spacing)
+  columns bars rules spacing overrides stretch)
+
+(cl-defstruct (org-pretty-math--array-row (:constructor org-pretty-math--make-array-row))
+  columns bars sizes)
 
 (defun org-pretty-math--array-spec (spec)
   "Separate expanded SPEC into alignments and boundary rule counts."
@@ -136,6 +139,32 @@
                  (when (> (cl-incf (aref bars i)) 2) (throw 'unsupported nil))
                (cl-incf i)))
     (org-pretty-math--make-array :columns columns :bars bars)))
+
+(defun org-pretty-math--set-span (spec index col size cell)
+  "Override SIZE columns of array SPEC from COL in row INDEX with CELL."
+  (unless (length= (org-pretty-math--array-columns cell) 1)
+    (throw 'unsupported nil))
+  (let* ((columns (org-pretty-math--array-columns spec))
+         (overrides (or (org-pretty-math--array-overrides spec)
+                        (setf (org-pretty-math--array-overrides spec)
+                              (make-hash-table :test #'eql))))
+         (row (or (gethash index overrides)
+                  (puthash index
+                           (org-pretty-math--make-array-row
+                            :columns (copy-sequence columns)
+                            :bars (copy-sequence (org-pretty-math--array-bars spec))
+                            :sizes (make-vector (length columns) 1))
+                           overrides)))
+         (edges (org-pretty-math--array-row-bars row))
+         (bars (org-pretty-math--array-bars cell)))
+    (aset (org-pretty-math--array-row-sizes row) col size)
+    (aset (org-pretty-math--array-row-columns row) col
+          (aref (org-pretty-math--array-columns cell) 0))
+    ;; A preceding cell keeps its right-hand rule.
+    (when (or (zerop col) (> (aref bars 0) 0))
+      (aset edges col (aref bars 0)))
+    (cl-loop for k from (1+ col) below (+ col size) do (aset edges k 0))
+    (aset edges (+ col size) (aref bars 1))))
 
 (defun org-pretty-math--parse (body &optional stack parameters)
   "Return a tree for BODY or nil for an unsupported expression.
@@ -158,7 +187,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
 
 (defun org-pretty-math--parse-sequence (body stack parameters)
   "Parse a single sequence of math atoms in BODY."
-  (let ((i 0) (n (length body)) has-grid)
+  (let ((i 0) (n (length body)) (display-depth 0) (scale 1.0) has-grid)
     (save-match-data
       (cl-labels
           ((fail () (throw 'unsupported nil))
@@ -215,6 +244,42 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (when (zerop num) (fail))
                  (space)
                  num)))
+           (decimal-argument ()
+             (space)
+             (unless (eql i (string-match
+                             (rx "{" (* blank) (group (or (seq (+ digit) (? "." (* digit)))
+                                                          (seq "." (+ digit))))
+                                 (* blank) "}") body i))
+               (fail))
+             (let ((factor (float (string-to-number (match-string 1 body)))))
+               (setq i (match-end 0))
+               (space)
+               factor))
+           (scale-argument (depth)
+             (let ((factor (decimal-argument))
+                   (old-scale scale)
+                   (old-depth display-depth)
+                   stretch)
+               (setq scale (* scale factor))
+               (unless (and (<= 0.05 factor 10) (<= 0.05 scale 10)) (fail))
+               (unless (eq (take) ?{) (fail))
+               (space)
+               ;; Accept only this literal spacing declaration on one array.
+               (when (at "\\renewcommand{\\arraystretch}")
+                 (cl-incf i (length "\\renewcommand{\\arraystretch}"))
+                 (setq stretch (decimal-argument))
+                 (unless (<= 1 stretch 4) (fail)))
+               (setq display-depth (1+ depth))
+               (let ((math (sequence-of display-depth ?})))
+                 (setq display-depth old-depth scale old-scale)
+                 (when stretch
+                   (unless (and (length= math 1) (eq (caar math) 'grid)
+                                (equal (cadar math) "array")) (fail))
+                   (setf (org-pretty-math--array-stretch (nth 3 (car math))) stretch))
+                 (when (assq 'rows math)
+                   (when (cdr math) (fail))
+                   (setq has-grid t))
+                 (list 'scale factor math))))
            (column-spec (depth)
              (space)
              (unless (and (<= depth 24) (eq (take) ?{)) (fail))
@@ -264,6 +329,23 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                          (unless (and (eq (take) ?}) (<= from to count)) (fail))
                          (cl-loop for col from (1- from) below to do (aset partial col t)))))
                    (space)))))
+           (array-cell (depth spec index col count)
+             (space)
+             (if (not (and spec (at "\\multicolumn")))
+                 (cons 1 (sequence-of depth 'cell))
+               (cl-incf i (length "\\multicolumn"))
+               (space)
+               (unless (eq (take) ?{) (fail))
+               (let ((size (positive-integer)))
+                 (unless (and (eq (take) ?}) (<= (+ col size) count)) (fail))
+                 (org-pretty-math--set-span spec index col size
+                                            (org-pretty-math--array-spec (column-spec 0)))
+                 (space)
+                 (unless (eq (take) ?{) (fail))
+                 (space)
+                 (prog1 (cons size (if (eq (peek) ?}) (progn (take) nil)
+                                     (sequence-of depth ?})))
+                   (space)))))
            (table (depth)
              ;; Read cells with the same cursor as ordinary math.  A nested
              ;; environment consumes its own & and \\ before returning.
@@ -278,7 +360,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                     (align (member name '("align" "align*" "aligned" "split")))
                     columns aligned rows spec (index 0))
                (unless (and (eq (take) ?})
-                            (or grid (and (zerop depth)
+                            (or grid (and (= depth display-depth)
                                           (or align (member name '("gather" "gather*" "gathered"
                                                                     "multline" "multline*" "multlined"))))))
                  (fail))
@@ -290,12 +372,19 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (when spec (array-rules spec index columns))
                (while (not (at close))
                  (when (or (not (peek)) (memq (peek) '(?\[ ?*))) (fail))
-                 (let ((row (list (sequence-of (1+ depth) 'cell))))
-                   (while (eq (peek) ?&)
-                     (unless (or grid align) (fail))
-                     (setq aligned t)
-                     (take)
-                     (push (sequence-of (1+ depth) 'cell) row))
+                 (let ((col 0) (more t) row)
+                   (while more
+                     (let* ((cell (array-cell (1+ depth) spec index col columns))
+                            (size (car cell)))
+                       (cl-incf col size)
+                       (when (and spec (> col columns)) (fail))
+                       (push (cdr cell) row)
+                       (dotimes (_ (1- size)) (push nil row)))
+                     (setq more (eq (peek) ?&))
+                     (when more
+                       (unless (or grid align) (fail))
+                       (setq aligned t)
+                       (take)))
                    (setq row (nreverse row))
                    (unless (cl-some #'identity row) (fail))
                    (cond (spec
@@ -353,8 +442,14 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                     (rule (org-pretty-math--lookup name))
                     (symbol (org-pretty-math--symbol name)))
                (cond
+                ((eq (car-safe rule) 'scale) (scale-argument depth))
                 (rule (expand name rule depth))
                 ((equal name "begin") (table depth))
+                ((equal name "alert")
+                 ;; Beamer overlay specifications require a slide context.
+                 (space)
+                 (unless (eq (peek) ?{) (fail))
+                 (list 'alert nil (argument (1+ depth))))
                 ((equal name "thicksim") (list 'symbol symbol 'bold))
                 (symbol (list 'symbol symbol))
                 ;; Cryptocode's sampling relation is one atom, including the dollar.
@@ -382,6 +477,14 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (fail))
                    '(symbol "≝")))
                 ((member name org-pretty-math--operators) (list 'operator name))
+                ((equal name "sfrac")
+                 ;; xfrac's optional instance and custom separator need TeX.
+                 (space)
+                 (when (eq (peek) ?\[) (fail))
+                 (let ((upper (argument (1+ depth))))
+                   (space)
+                   (when (eq (peek) ?\[) (fail))
+                   (list 'fraction name upper (argument (1+ depth)))))
                 ((member name '("frac" "tfrac" "dfrac" "binom" "tbinom" "dbinom"))
                  (list (if (string-suffix-p "frac" name) 'fraction 'binomial)
                        name (argument (1+ depth)) (argument (1+ depth))))

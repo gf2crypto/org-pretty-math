@@ -127,6 +127,29 @@
             (should (equal source (buffer-string)))
             (should (equal export (org-export-as 'latex nil nil t)))))))))
 
+(ert-deftest opm-scaled-math-is-local-and-bounded ()
+  (opm-test-with-registry
+    (should-not (opm-test-draw "\\scalemath{0.8}{x}"))
+    (org-pretty-math-reload-commands (locate-library "org-pretty-math-user.el"))
+    (cl-letf (((symbol-function 'char-displayable-p) #'always))
+      (let* ((org-pretty-math-scale 1.25)
+             (s (opm-test-draw "a+\\scalemath{.8}{x_i}+b" t)))
+        (should (equal s "a+xi+b"))
+        (cl-flet ((height (i) (plist-get (car (get-text-property i 'face s)) :height)))
+          (should (= (height 0) (height 5) 1.25))
+          (should (= (height 2) 1.0))
+          (should (= (height 3) org-pretty-math-script-scale)))
+        (should (= org-pretty-math-scale 1.25)))
+      (let ((table (opm-test-draw "\\scalemath{0.8}{\\begin{array}{cc}x&y\\\\a&b\\end{array}}" t)))
+        (should (equal table "x  y\na  b"))
+        (should (= 0.8 (plist-get (car (get-text-property 0 'face table)) :height))))
+      (should (equal (opm-test-draw "\\scalemath{.8}{\\begin{multlined}a+b\\\\=c\\end{multlined}}")
+                     "a+b\n=c")))
+    (dolist (bad '("\\scalemath{0}{x}" "\\scalemath{-1}{x}" "\\scalemath{\\unknown}{x}"
+                   "\\scalemath{1}{\\unknown}" "\\scalemath{10}{\\scalemath{10}{x}}"
+                   "\\scalemath{1}{\\renewcommand{\\x}{1}x}"))
+      (should-not (opm-test-draw bad)))))
+
 (ert-deftest opm-test-live-rule ()
   (opm-test-with-registry
     (insert "A \\(\\alpha\\) b.")

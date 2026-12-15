@@ -129,6 +129,20 @@
         (should (< (cadr (get-text-property 2 'display s)) 0))))
     (should (equal (opm-test-draw "\\frac1n") "1/n"))))
 
+(ert-deftest opm-sfrac-respects-style-and-script-depth ()
+  (should (org-pretty-math--known-p "sfrac"))
+  (cl-letf (((symbol-function 'char-displayable-p) #'always))
+    (dolist (style '(compact linear nil))
+      (let ((org-pretty-math-fraction-style style))
+        (should (equal-including-properties (opm-test-draw "\\sfrac12" t)
+                                            (opm-test-draw "\\frac12" t)))
+        (should (equal (opm-test-draw "\\sfrac{a+b}{c+d}") (and style "(a+b)/(c+d)")))
+        (should (equal (opm-test-draw "\\frac{1}{N^{\\sfrac14}}")
+                       (and style "1/N^{1/4}"))))))
+  (dolist (bad '("\\sfrac{a}" "\\sfrac[custom]{1}{2}" "\\sfrac{1}[:]{2}"
+                 "\\sfrac{1}{\\unknown}" "\\sfrac{1}{\\sfrac12}"))
+    (should-not (opm-test-draw bad))))
+
 (ert-deftest opm-compound-fraction-grouping ()
   (dolist (style '(compact linear))
     (let ((org-pretty-math-fraction-style style))
@@ -272,13 +286,30 @@
   (cl-letf (((symbol-function 'char-displayable-p) (lambda (c) (/= c ?─))))
     (should-not (opm-test-draw "\\begin{array}{c}\\hline 1\\end{array}" t))))
 
+(ert-deftest opm-multicolumn-aligns-and-replaces-local-rules ()
+  (should (equal (opm-test-draw
+                  (concat "\\begin{array}{c|c|c}\\multicolumn{2}{l|}{xy}&z\\\\\\hline "
+                          "a&b&c\\\\\\hline \\multicolumn{2}{r|}{xy}&z\\end{array}"))
+                 "xy    │ z\n──┬───┼──\na │ b │ c\n──┴───┼──\n   xy │ z"))
+  (should (equal (opm-test-draw
+                  (concat "\\begin{array}{|c|c|}\\hline \\multicolumn{2}{|c|}{\\text{wide header}}"
+                          "\\\\\\hline a&b\\\\\\hline\\end{array}"))
+                 "┌─────────────┐\n│ wide header │\n├──────┬──────┤\n│  a   │  b   │\n└──────┴──────┘"))
+  (should (equal (opm-test-draw
+                  (concat "\\begin{array}{*{4}{c}}\\multicolumn{2}{c}{a}&"
+                          "\\multicolumn{2}{c}{b}\\\\1&2&3&4\\end{array}"))
+                 " a     b\n1  2  3  4")))
+
 (ert-deftest opm-array-rejects-invalid-and-unsupported-markup ()
   (dolist (body '("{}a" "{|}a" "{c|||c}a&b" "{c}a&b" "{c}a&"
+                  "{cc}a&\\alert<2>{x}"
                   "{*{0}{r}}1" "{*{-1}{l}}1" "{*{9999}{*{9999}{c}}}1"
                   "{*{99999999999999999999}{c}}1" "{*{2}{l}1" "{c@{x}r}a&b"
                   "{c}\\hlineextra x" "{c}x\\hline" "{c}x\\\\[2em]y"
                   "{cc}\\cline{0-1}a&b" "{cc}\\cline{2-1}a&b" "{cc}\\cline{1-3}a&b"
-                  "{cc}\\multicolumn{2}{c}{xy}" "{cc}a&\\unknown"))
+                  "{cc}\\multicolumn{0}{c}{xy}" "{cc}x&\\multicolumn{2}{c}{xy}"
+                  "{cc}\\multicolumn{2}{cc}{xy}" "{cc}\\multicolumn{2}{c}{x}&y"
+                  "{cc}\\multicolumn{2}{c}{\\unknown}" "{cc}a&\\unknown"))
     (should-not (opm-test-draw (concat "\\begin{array}" body "\\end{array}")))))
 
 (ert-deftest opm-matrix-cells-and-fences ()

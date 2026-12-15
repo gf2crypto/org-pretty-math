@@ -48,6 +48,11 @@ It must return a display string or nil to decline rendering."
     (user-error "Invalid handler"))
   (org-pretty-math--put name (list 'handler arity function) profile))
 
+(defun org-pretty-math-register-scale (name &optional profile)
+  "Register NAME in PROFILE to scale math by a literal factor.
+The first braced argument is a decimal number, the second is math."
+  (org-pretty-math--put name '(scale 2) profile))
+
 (defun org-pretty-math-select-preamble (profile)
   "Set the active PROFILE in this buffer, or nil for global rules."
   (interactive

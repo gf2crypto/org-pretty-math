@@ -26,6 +26,7 @@
 (org-pretty-math-register-macro "\\elt" 1 "\\symup{#1}")
 (org-pretty-math-register-macro "\\str" 1 "\\symup{#1}")
 (org-pretty-math-register-macro "\\getsR" 0 "\\sample")
+(org-pretty-math-register-scale "\\scalemath")
 
 ;; The operator in the articles takes no argument.  The coding course
 ;; supplies its own parentheses and consumes one argument.
