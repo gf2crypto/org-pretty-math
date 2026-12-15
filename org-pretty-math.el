@@ -61,7 +61,8 @@ Leave this off when editing untrusted documents."
                        (= (point) (org-element-property :post-affiliated item))
                        (<= (length value) 4096)
                        (string-match-p (rx string-start (* blank) "\\begin{"
-                                           (or "aligned" "split" "gathered" "multlined") "}")
+                                           (or "aligned" "split" "gathered" "multlined"
+                                               (regexp (regexp-opt org-pretty-math--grid-names))) "}")
                                        value))
               (forward-char (length value))
               (when (looking-at (rx (* blank) (literal close) (group (* blank)) eol))
@@ -83,7 +84,8 @@ Leave this off when editing untrusted documents."
                         (string-match-p
                          (rx string-start (* blank) "\\begin{"
                              (or (seq (or "equation" "align" "gather" "multline") (? "*"))
-                                 "aligned" "split" "gathered" "multlined") "}")
+                                 "aligned" "split" "gathered" "multlined"
+                                 (regexp (regexp-opt org-pretty-math--grid-names))) "}")
                          value))))
         (if math
             (list end (substring-no-properties value 0 (- end beg)))
@@ -107,18 +109,23 @@ Leave this off when editing untrusted documents."
 
 (defun org-pretty-math--layout-rows (ov lines center measure)
   "Align LINES in pixels, keeping OV a single editing target."
-  (let* ((cells (mapcar (lambda (line) (get-text-property 0 'org-pretty-math-cells line))
+  (let* ((grid (get-text-property 0 'org-pretty-math-grid (car lines)))
+         (cells (mapcar (lambda (line) (get-text-property 0 'org-pretty-math-cells line))
                         lines))
-         (layout (when (car cells)
+         (layout (cond
+                  (grid (org-pretty-math--grid-layout
+                         grid measure (funcall measure (propertize "0" 'face 'org-pretty-math-number-face))))
+                  ((car cells)
                    (org-pretty-math--column-layout
-                    cells measure (funcall measure (propertize "000" 'face 'org-pretty-math-number-face)))))
+                    cells measure (funcall measure (propertize "000" 'face 'org-pretty-math-number-face))))))
          (rows (cdr layout))
          parts)
     ;; Emacs ignores replacing display specs inside a replacement string.
     ;; Keep all spacers in the before-string, including those on the last row.
     (dolist (line lines)
       (let ((row (if layout (pop rows) (list (cons 0 line)))))
-        (when parts (push "\n" parts))
+        (when parts
+          (push (if grid (propertize "\n" 'line-spacing 0 'face 'default) "\n") parts))
         (when center
           (let ((width (if layout (car layout) (funcall measure line))))
             (push (org-pretty-math--center-space (/ width 2)) parts)))
@@ -136,15 +143,23 @@ Leave this off when editing untrusted documents."
     (with-temp-buffer
       (setq-local face-remapping-alist faces
                   display-line-numbers nil line-prefix nil wrap-prefix nil)
-      (cl-flet ((measure (text)
-                  (erase-buffer)
-                  (insert text)
-                  (car (buffer-text-pixel-size nil nil t))))
-        (if-let* ((lines (overlay-get ov 'org-pretty-math-lines)))
-            (org-pretty-math--layout-rows ov lines center #'measure)
-          (overlay-put ov 'before-string
-                       (org-pretty-math--center-space
-                        (/ (measure (overlay-get ov 'display)) 2))))))))
+      ;; The grid reuses each run when converting cell offsets to spacers.
+      ;; Cache by identity so equal text with different faces stays distinct.
+      (let ((widths (when (overlay-get ov 'org-pretty-math-lines)
+                      (make-hash-table :test #'eq))))
+        (cl-flet ((measure (text)
+                    (or (and widths (gethash text widths))
+                        (progn
+                          (erase-buffer)
+                          (insert text)
+                          (let ((width (car (buffer-text-pixel-size nil nil t))))
+                            (when widths (puthash text width widths))
+                            width)))))
+          (if-let* ((lines (overlay-get ov 'org-pretty-math-lines)))
+              (org-pretty-math--layout-rows ov lines center #'measure)
+            (overlay-put ov 'before-string
+                         (org-pretty-math--center-space
+                          (/ (measure (overlay-get ov 'display)) 2)))))))))
 
 (defun org-pretty-math--recenter ()
   "Refresh text alignment and image sizes after a buffer zoom."
@@ -162,7 +177,12 @@ Leave this off when editing untrusted documents."
               (cl-some (lambda (ov) (overlay-get ov 'display))
                        (overlays-in beg end)))
     (if-let* ((tree (org-pretty-math--parse-cached body))
-              (text (org-pretty-math--render tree (display-graphic-p)))
+              (text (org-pretty-math--render
+                     tree (display-graphic-p)
+                     (and (eq (caar tree) 'grid-expression)
+                          (save-excursion
+                            (goto-char beg)
+                            (looking-at-p (rx (or "\\(" (seq "$" (not "$")))))))))
               ((not (string-empty-p text))))
         (let ((ov (make-overlay beg end nil t nil)))
           (overlay-put ov 'org-pretty-math t)
@@ -174,7 +194,7 @@ Leave this off when editing untrusted documents."
                        (skip-chars-backward " \t")
                        (and (bolp) (looking-at-p (rx (* blank) (or "\\[" "$$" "\\begin{")))
                             (progn (goto-char end) (looking-at-p "[ \t]*$")))))
-            (when (eq (caar tree) 'rows)
+            (when (memq (caar tree) '(rows grid-expression))
               (overlay-put ov 'org-pretty-math-lines (split-string text "\n")))
             (when (or org-pretty-math-center-display (overlay-get ov 'org-pretty-math-lines))
               (org-pretty-math--center ov))))

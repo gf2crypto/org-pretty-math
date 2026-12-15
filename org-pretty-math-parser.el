@@ -117,41 +117,10 @@
              (and (memq (car right) '(operator literal symbol))
                   (string-match-p (rx string-start alnum) (cadr right)))))))
 
-(defun org-pretty-math--parse-rows (body)
-  "Parse a complete display into rows of independently parsed cells.
-Each cell must be self-contained.  Share the outer expansion budget and
-reject the whole display if even one cell cannot be parsed."
-  (when (string-match
-         (rx string-start "\\begin{"
-             (group (or (seq (or "align" "gather" "multline") (? "*"))
-                        "aligned" "split" "gathered" "multlined"))
-             "}" (group (* nonl)) "\\end{" (backref 1) "}"
-             (* blank) (group (? (in ".,;"))) string-end)
-         body)
-    (let* ((name (match-string 1 body))
-           (suffix (match-string 3 body))
-           (content (string-trim (match-string 2 body)))
-           (align (string-search "&" content))
-           (lines (split-string (concat (string-remove-suffix "\\\\" content) suffix)
-                                (regexp-quote "\\\\") nil "[ \t]+"))
-           rows)
-      (when (and align (not (member name '("align" "align*" "aligned" "split"))))
-        (throw 'unsupported nil))
-      (dolist (line lines)
-        ;; Do not mistake an optional row distance or placement for math.
-        (when (or (string-empty-p line) (string-match-p (rx string-start (in "[*")) line))
-          (throw 'unsupported nil))
-        ;; Keep empty cells in && and leading &.  A separate equals sign
-        ;; in a three-cell row belongs to the right side of the equation.
-        (let ((cells (split-string line "&" nil "[ \t]+")))
-          (when (and (length= cells 3) (equal (cadr cells) "="))
-            (setq cells (list (car cells) (concat "=" (nth 2 cells)))))
-          (push (mapcar (lambda (cell)
-                          (unless (string-empty-p cell)
-                            (org-pretty-math--parse-sequence cell nil nil)))
-                        cells)
-                rows)))
-      (list (list 'rows (and align t) (nreverse rows))))))
+(defconst org-pretty-math--grid-names
+  '("matrix" "pmatrix" "bmatrix" "Bmatrix" "vmatrix" "Vmatrix" "cases"
+    "smallmatrix" "psmallmatrix" "bsmallmatrix" "Bsmallmatrix" "vsmallmatrix" "Vsmallmatrix")
+  "Math environments whose cells form a rectangular block.")
 
 (defun org-pretty-math--parse (body &optional stack parameters)
   "Return a tree for BODY or nil for an unsupported expression.
@@ -170,13 +139,11 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
         (when (string-match (rx string-start "\\begin{" (group "equation" (? "*")) "}"
                                 (group (* nonl)) "\\end{" (backref 1) "}" string-end) body)
           (setq body (string-trim (match-string 2 body)))))
-      (if (and (null stack) (string-prefix-p "\\begin{" body))
-          (org-pretty-math--parse-rows body)
-        (org-pretty-math--parse-sequence body stack parameters)))))
+      (org-pretty-math--parse-sequence body stack parameters))))
 
 (defun org-pretty-math--parse-sequence (body stack parameters)
   "Parse a single sequence of math atoms in BODY."
-  (let ((i 0) (n (length body)))
+  (let ((i 0) (n (length body)) has-grid)
     (save-match-data
       (cl-labels
           ((fail () (throw 'unsupported nil))
@@ -221,6 +188,58 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (list 'group name
                          (or (org-pretty-math--parse (nth 2 rule) (cons name stack) args)
                              (fail)))))))
+           (at (token)
+             (let ((end (+ i (length token))))
+               (and (<= end n) (eq t (compare-strings body i end token nil nil)))))
+           (table (depth)
+             ;; Read cells with the same cursor as ordinary math.  A nested
+             ;; environment consumes its own & and \\ before returning.
+             (unless (and (not stack) (eq (take) ?{)) (fail))
+             (let* ((start i)
+                    (name (progn (while (letter (peek)) (take))
+                                 (when (eq (peek) ?*) (take))
+                                 (substring body start i)))
+                    (close (concat "\\end{" name "}"))
+                    (grid (member name org-pretty-math--grid-names))
+                    (cases (equal name "cases"))
+                    (align (member name '("align" "align*" "aligned" "split")))
+                    columns aligned rows)
+               (unless (and (eq (take) ?})
+                            (or grid (and (zerop depth)
+                                          (or align (member name '("gather" "gather*" "gathered"
+                                                                    "multline" "multline*" "multlined"))))))
+                 (fail))
+               (when grid (setq has-grid t))
+               (space)
+               (while (not (at close))
+                 (when (or (not (peek)) (memq (peek) '(?\[ ?*))) (fail))
+                 (let ((row (list (sequence-of (1+ depth) 'cell))))
+                   (while (eq (peek) ?&)
+                     (unless (or grid align) (fail))
+                     (setq aligned t)
+                     (take)
+                     (push (sequence-of (1+ depth) 'cell) row))
+                   (setq row (nreverse row))
+                   (unless (cl-some #'identity row) (fail))
+                   (cond (cases (when (or (not (car row)) (cddr row)) (fail)))
+                         (grid
+                          (unless columns (setq columns (length row)))
+                          (unless (length= row columns) (fail)))
+                         ((and (length= row 3) (equal (cadr row) '((literal "="))))
+                          (setq row (list (car row) (append (cadr row) (nth 2 row))))))
+                   (push row rows))
+                 (unless (at close)
+                   (unless (at "\\\\") (fail))
+                   (cl-incf i 2)
+                   (space)))
+               (unless rows (fail))
+               (cl-incf i (length close))
+               (if grid (list 'grid name (nreverse rows))
+                 (space)
+                 (when (memq (peek) '(?. ?, ?\;))
+                   (let ((last (last (car rows))))
+                     (setcar last (append (car last) (list (list 'literal (string (take))))))))
+                 (list 'rows aligned (nreverse rows)))))
            (command (depth)
              (let* ((start i)
                     (name (progn (if (letter (peek))
@@ -231,6 +250,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                     (symbol (org-pretty-math--symbol name)))
                (cond
                 (rule (expand name rule depth))
+                ((equal name "begin") (table depth))
                 ((equal name "thicksim") (list 'symbol symbol 'bold))
                 (symbol (list 'symbol symbol))
                 ;; Cryptocode's sampling relation is one atom, including the dollar.
@@ -336,7 +356,9 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                                    (* blank) "}") body i)))
                  (push (list 'operator (match-string 1 body)) nodes)
                  (setq i (1- (match-end 0))))
-               (while (and (peek) (not (eq (peek) grouped)))
+               (while (and (peek) (not (eq (peek) grouped))
+                           (not (and (eq grouped 'cell)
+                                     (or (eq (peek) ?&) (at "\\\\") (at "\\end{")))))
                  (cond
                   ((memq (peek) '(?^ ?_))
                    (let ((kind (take)))
@@ -374,11 +396,14 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (setq i (match-beginning 1))
                    (setq tight (space))))
                (when pairs (fail))
-               (when grouped (unless (eq (take) grouped) (fail)))
-               (or (nreverse nodes) (fail)))))
+               (unless (eq grouped 'cell)
+                 (when grouped (unless (eq (take) grouped) (fail)))
+                 (unless nodes (fail)))
+               (nreverse nodes))))
         (let ((tree (sequence-of 0 nil)))
           (unless (= i n) (fail))
-          tree)))))
+          (when (and (cdr tree) (assq 'rows tree)) (fail))
+          (if has-grid (list (list 'grid-expression nil tree)) tree))))))
 
 (provide 'org-pretty-math-parser)
 ;;; org-pretty-math-parser.el ends here

@@ -236,8 +236,47 @@
                  "\\begin{split}\\frac{x\\\\y}{2}\\end{split}"
                  "\\begin{gather}x&=2\\end{gather}"
                  "\\begin{aligned}x&=1\\end{aligned}+2"
-                 "\\begin{aligned}a&=1\\\\\\begin{matrix}x\\end{matrix}\\end{aligned}"))
+                 "\\begin{aligned}a&=1\\\\\\begin{matrix}x\\end{pmatrix}\\end{aligned}"))
     (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-matrix-cells-and-fences ()
+  (dolist (pair '(("A=\\begin{pmatrix}1&20\\\\3&4\\end{pmatrix}."
+                   . "A=⎛1 20⎞.\n  ⎝3 4 ⎠")
+                  ("\\begin{matrix}a&b\\\\c&d\\end{matrix}" . "a b\nc d")
+                  ("\\begin{bmatrix}a&&c\\\\&b&\\end{bmatrix}" . "⎡a   c⎤\n⎣  b  ⎦")
+                  ("\\begin{Bmatrix}a&b\\end{Bmatrix}" . "{a b}")
+                  ("\\begin{vmatrix}a&b\\\\c&d\\end{vmatrix}" . "│a b│\n│c d│")
+                  ("\\begin{Vmatrix}a\\\\b\\end{Vmatrix}" . "║a║\n║b║")
+                  ("\\left[\\begin{matrix}n\\\\k\\end{matrix}\\right]_q" . "⎡n⎤\n⎣k⎦_{q}")
+                  ("\\begin{psmallmatrix}1&2\\\\3&4\\end{psmallmatrix}" . "(1, 2; 3, 4)")
+                  ("f(x)=\\begin{cases}0&x<0\\\\x&x\\ge0\\end{cases}"
+                   . "     ⎧0  x<0\nf(x)=⎨\n     ⎩x  x≥0")))
+    (should (equal (opm-test-draw (car pair)) (cdr pair)))))
+
+(ert-deftest opm-matrix-nested-separators ()
+  (should (equal (opm-test-draw
+                  (concat "\\begin{align*}\n\\det\\begin{pmatrix}1&2\\\\3&4\\\\"
+                          "\\end{pmatrix}&=-2\\\\y&=3\n\\end{align*}"))
+                 "det⎛1 2⎞=-2\n   ⎝3 4⎠\n       y=3"))
+  (should (equal (opm-test-draw
+                  "\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}+\\begin{pmatrix}5&6\\\\7&8\\end{pmatrix}")
+                 "⎛1 2⎞+⎛5 6⎞\n⎝3 4⎠ ⎝7 8⎠"))
+  (dolist (bad '("\\begin{pmatrix}a&b\\\\c\\end{pmatrix}"
+                 "\\begin{matrix}\\end{matrix}" "\\begin{cases}x&y&z\\end{cases}"
+                 "\\begin{pmatrix}1&2\\\\[2pt]3&4\\end{pmatrix}"
+                 "\\begin{matrix}1&2\\\\3&4" "\\begin{cases}a&\\bad\\end{cases}"
+                 "\\begin{pmatrix}\\frac{a&b}{c}\\end{pmatrix}"
+                 "\\begin{pmatrix}a&b\\end{bmatrix}"
+                 "\\begin{align*}x&=\\begin{matrix}a&\\bad\\end{matrix}\\end{align*}"))
+    (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-inline-matrix-keeps-paragraph ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "A \\(M=\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\) B.")
+    (org-pretty-math-mode 1)
+    (jit-lock-fontify-now)
+    (should (equal (opm-test-strings) '("M=(1, 2; 3, 4)")))))
 
 (ert-deftest opm-multiple-alignment-points ()
   (dolist (name '("align" "align*" "aligned" "split"))

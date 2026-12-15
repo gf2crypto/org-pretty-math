@@ -132,7 +132,7 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
     "↔" "⟷" "⟺" "⟹" "⟸" "⇝" "↪" "↩" "↠" "↞" "↕" "⇑" "⇓" "⇕" "↗" "↘" "↖" "↙")
   "Relations spaced according to `org-pretty-math-relation-space'.")
 
-(defun org-pretty-math--column-layout (rows measure gap)
+(defun org-pretty-math--column-layout (rows measure gap &optional style)
   "Return the block width and rows of (PADDING . TEXT) for rendered ROWS.
 MEASURE returns a width in the same units as GAP.  Each pair of columns
 meets at an alignment point.  Missing trailing cells take no space."
@@ -140,21 +140,23 @@ meets at an alignment point.  Missing trailing cells take no space."
          (widths (make-vector columns 0))
          (sizes (cl-loop for row in rows collect
                          (cl-loop for text in row for i from 0
-                                  for w = (if (string-empty-p text) 0 (funcall measure text))
+                                  for w = (if (equal text "") 0 (funcall measure text))
                                   do (aset widths i (max w (aref widths i)))
                                   collect w))))
-    (cons (+ (cl-reduce #'+ widths) (* gap (/ (1- columns) 2)))
+    (cons (+ (cl-reduce #'+ widths) (* gap (if style (1- columns) (/ (1- columns) 2))))
           (cl-loop for row in rows for ws in sizes collect
                    (let ((pad 0) parts)
                      (cl-loop for text in row for w in ws for i from 0
-                              for extra = (- (aref widths i) w) do
-                              (when (cl-evenp i)
-                                (unless (zerop i) (cl-incf pad gap))
-                                (cl-incf pad extra))
-                              (unless (string-empty-p text)
+                              for extra = (- (aref widths i) w)
+                              for before = (cond ((eq style 'matrix) (/ extra 2))
+                                                 ((or style (cl-oddp i)) 0)
+                                                 (t extra)) do
+                              (when (and (> i 0) (or style (cl-evenp i))) (cl-incf pad gap))
+                              (cl-incf pad before)
+                              (unless (equal text "")
                                 (push (cons pad text) parts)
                                 (setq pad 0))
-                              (when (cl-oddp i) (cl-incf pad extra)))
+                              (cl-incf pad (- extra before)))
                      (nreverse parts))))))
 
 (defun org-pretty-math--join-rows (rows align graphical)
@@ -174,8 +176,169 @@ meets at an alignment point.  Missing trailing cells take no space."
            line))
        rows "\n"))))
 
-(defun org-pretty-math--render (tree &optional graphical)
-  "Render TREE.  Use raised scripts when GRAPHICAL is non-nil."
+(defconst org-pretty-math--grid-fences
+  '(("pmatrix" "()" "⎛⎜⎝" "⎞⎟⎠")
+    ("bmatrix" "[]" "⎡⎢⎣" "⎤⎥⎦")
+    ("Bmatrix" "{}" "⎧⎪⎩⎨" "⎫⎪⎭⎬")
+    ("vmatrix" "||" "│" "│")
+    ("Vmatrix" "‖‖" "║" "║")
+    ("cases" "{" "⎧⎪⎩⎨"))
+  "Single-row delimiters and the pieces for each side of a tall grid.")
+
+(defun org-pretty-math--compact-grid (rows fences draw)
+  "Keep a matrix in a paragraph on one line, separating rows with semicolons."
+  (let ((pair (or (cadr fences) "()")))
+    (concat (funcall draw (list (list 'symbol (substring pair 0 1))))
+            (mapconcat
+             (lambda (row)
+               (mapconcat
+                (lambda (cell)
+                  (unless cell (throw 'unsupported nil))
+                  (let ((value (funcall draw cell)))
+                    (when (or (string-blank-p value) (string-match-p "[;\n]" value))
+                      (throw 'unsupported nil))
+                    (if (and (cdr row) (string-search "," value))
+                        (concat "(" value ")")
+                      value)))
+                row (funcall draw '((literal ", ")))))
+             rows (funcall draw '((literal "; "))))
+            (funcall draw (list (list 'symbol (substring pair 1)))))))
+
+(defun org-pretty-math--grid-model (nodes draw inline)
+  "Render leaves of NODES once with DRAW, retaining the table structure."
+  (cl-labels
+      ((sequence-model (seq)
+         (let (run parts)
+           (while seq
+             (if (not (memq (caar seq) '(grid rows)))
+                 (push (pop seq) run)
+               (let* ((node (pop seq))
+                      (grid (eq (car node) 'grid))
+                      (small (and grid (string-suffix-p "smallmatrix" (cadr node))))
+                      (name (if small (string-replace "smallmatrix" "matrix" (cadr node))
+                              (cadr node)))
+                      (explicit (and (equal name "matrix")
+                                     (eq (caar run) 'symbol) (eq (caar seq) 'symbol)
+                                     (assoc (concat (cadar run) (cadar seq))
+                                            '(("()" . "pmatrix") ("[]" . "bmatrix")
+                                              ("{}" . "Bmatrix") ("||" . "vmatrix")
+                                              ("‖‖" . "Vmatrix")))))
+                      (fences (assoc (or (cdr explicit) name) org-pretty-math--grid-fences))
+                      (style (cond ((eq (car node) 'rows) (if name nil 'gather))
+                                   ((equal name "cases") 'cases)
+                                   (t 'matrix))))
+                 (when explicit (pop run) (pop seq))
+                 ;; A fraction next to a matrix needs the same grouping as
+                 ;; a fraction next to an ordinary factor.
+                 (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+                 (if (and (eq style 'matrix) (or inline small))
+                     (push (org-pretty-math--compact-grid (nth 2 node) fences draw) parts)
+                   (push (list style
+                               (mapcar (lambda (row) (mapcar #'sequence-model row)) (nth 2 node))
+                               (mapcar (lambda (s) (funcall draw (list (list 'symbol s))))
+                                       (cdr fences)))
+                         parts)
+                   (while (eq (caar seq) 'script)
+                     (let ((script (pop seq)))
+                       (push (list 'index (cadr script) (funcall draw (list script))) parts)))))))
+           (when run (push (funcall draw (nreverse run) (consp parts)) parts))
+           (nreverse parts))))
+    (sequence-model nodes)))
+
+(defun org-pretty-math--box-row (parts)
+  "Combine (PADDING . BOX) pairs at a common vertical midpoint.
+A box holds a width and lines of (X . TEXT) runs in absolute coordinates."
+  (let* ((height (cl-loop for (_ . box) in parts maximize (length (cdr box))))
+         (lines (make-vector (or height 1) nil))
+         (x 0))
+    (pcase-dolist (`(,pad ,width . ,rows) parts)
+      (cl-incf x pad)
+      (cl-loop with start = (- (/ (1- height) 2) (/ (1- (length rows)) 2))
+               for row in rows for i from start do
+               (dolist (run row)
+                 (push (cons (+ x (car run)) (cdr run)) (aref lines i))))
+      (cl-incf x width))
+    (cons x (mapcar #'nreverse lines))))
+
+(defun org-pretty-math--fence-box (pieces height measure)
+  "Stack delimiter PIECES to the HEIGHT of a matrix."
+  (let ((rows (cl-loop for i below height
+                       for index = (cond ((length= pieces 1) 0)
+                                         ((zerop i) 0) ((= i (1- height)) 2)
+                                         ((and (length= pieces 4) (= i (/ height 2))) 3)
+                                         (t 1))
+                       collect (list (cons 0 (substring pieces index (1+ index)))))))
+    (cons (cl-loop for row in rows maximize (funcall measure (cdar row))) rows)))
+
+(defun org-pretty-math--grid-layout (model measure unit)
+  "Lay out MODEL using MEASURE in character columns or pixels of size UNIT."
+  (cl-labels
+      ((sequence-box (parts)
+         (let (boxes height)
+           (dolist (part parts)
+             (push (cons 0
+                         (cond
+                          ((stringp part)
+                           (list (funcall measure part) (list (cons 0 part))))
+                          ((eq (car part) 'index)
+                           ;; An index belongs to the whole matrix, at its
+                           ;; upper or lower right corner.
+                           (let ((text (nth 2 part)) (lines (make-list height nil)))
+                             (setf (nth (if (eq (cadr part) ?^) 0 (1- height)) lines)
+                                   (list (cons 0 text)))
+                             (cons (funcall measure text) lines)))
+                          (t (let ((box (table-box part)))
+                               (setq height (length (cdr box)))
+                               box))))
+                   boxes))
+           (org-pretty-math--box-row (nreverse boxes))))
+       (table-box (table)
+         (pcase-let* ((`(,style ,rows ,fences) table)
+                      (boxes (mapcar (lambda (row) (mapcar #'sequence-box row)) rows))
+                      (layout (org-pretty-math--column-layout
+                               boxes #'car (if (eq style 'matrix) unit (* 2 unit))
+                               (if (eq style 'gather) 'matrix style)))
+                      (body (cl-loop for row in (cdr layout)
+                                     append (cdr (org-pretty-math--box-row row))))
+                      ;; Two branches still need the middle of a curly brace.
+                      (lines (if (and (length= body 2) (member (car fences) '("{" "{}")))
+                                 (list (car body) nil (cadr body)) body))
+                      (height (length lines))
+                      (box (cons (car layout) lines)))
+           (if (not fences) box
+             (let* ((single (car fences))
+                    (left (if (= height 1) (substring single 0 1) (nth 1 fences)))
+                    (right (when (nth 2 fences)
+                             (if (= height 1) (substring single 1) (nth 2 fences))))
+                    (gap (/ unit 2)))
+               (org-pretty-math--box-row
+                (list (cons 0 (org-pretty-math--fence-box left height measure))
+                      (cons gap box)
+                      (cons gap (if right (org-pretty-math--fence-box right height measure)
+                                  '(0 nil))))))))))
+    (let ((box (sequence-box model)))
+      ;; The overlay renderer uses distances from the preceding glyph.
+      (cons (car box)
+            (cl-loop for row in (cdr box) collect
+                     (cl-loop with x = 0 for (start . text) in row
+                              collect (cons (- start x) text)
+                              do (setq x (+ start (funcall measure text)))))))))
+
+(defun org-pretty-math--grid-text (model graphical)
+  "Build a terminal representation and retain MODEL for graphical reflow."
+  (let* ((layout (org-pretty-math--grid-layout model #'string-width 1))
+         (text (mapconcat (lambda (row)
+                            (mapconcat (lambda (part)
+                                         (concat (make-string (car part) ?\s) (cdr part)))
+                                       row ""))
+                          (cdr layout) "\n")))
+    (when (string-blank-p text) (throw 'unsupported nil))
+    (when graphical (put-text-property 0 1 'org-pretty-math-grid model text))
+    text))
+
+(defun org-pretty-math--render (tree &optional graphical inline)
+  "Render TREE with raised scripts when GRAPHICAL.
+Use compact matrices when INLINE."
   (catch 'unsupported
     (let ((remaining 8192) in-fraction)
      (cl-labels
@@ -198,6 +361,14 @@ meets at an alignment point.  Missing trailing cells take no space."
                   (setq tail (cdr tail))
                   (pcase kind
                     ('group (draw children depth offset alphabet))
+                    ('grid-expression
+                     (org-pretty-math--grid-text
+                      (org-pretty-math--grid-model children
+                       (lambda (seq &optional adjacent)
+                         (draw seq depth offset nil (not adjacent)))
+                       inline)
+                      graphical))
+                    ('grid (throw 'unsupported nil))
                     ('rows
                      (org-pretty-math--join-rows
                       (mapcar (lambda (row)

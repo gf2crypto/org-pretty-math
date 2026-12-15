@@ -90,6 +90,40 @@
 \end{aligned}.
 \end{equation*}
 
+** Матрицы и определение по случаям
+
+Сравните матрицу \(A=\begin{pmatrix}1&2\\3&4\end{pmatrix}\) в абзаце
+и в отдельной формуле.
+
+\[
+  A=\begin{pmatrix}1&2\\3&4\end{pmatrix},
+  \qquad \det A=\begin{vmatrix}1&2\\3&4\end{vmatrix}=-2.
+\]
+
+\[
+  \matr{G}=\begin{bmatrix}
+    1&0&0&\alpha&\beta\\
+    0&1&0&\alpha^2&\beta^2\\
+    0&0&1&\alpha^3&\beta^3
+  \end{bmatrix}
+\]
+
+Поставьте курсор в любую ячейку и проверьте, что при редактировании
+открывается всё выражение.
+
+\begin{align*}
+  \det\begin{pmatrix}a&b\\c&d\end{pmatrix} &= ad-bc \\
+  \det\begin{pmatrix}2&3\\0&1\end{pmatrix} &= 2
+\end{align*}
+
+\[
+  f(x)=\begin{cases}
+    -x, & x<0, \\
+     0, & x=0, \\
+    x^2, & x>0.
+  \end{cases}
+\]
+
 ** Определение и теорема
 
 #+begin_definition
