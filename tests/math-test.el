@@ -243,14 +243,20 @@
                  "\\not\\alpha" "\\not\\unknown" "\\!" "\\binom{\\bad}{k}"))
     (should-not (opm-test-draw bad))))
 
-(ert-deftest opm-hybrid-prefers-typeset-binomials ()
+(ert-deftest opm-binomials-share-text-rendering ()
   (with-temp-buffer
     (org-mode)
-    (insert "A \\(\\binom{m}{k}\\) B \\(\\sqrt{n}\\).")
-    (org-pretty-math-set-display 'pretty)
-    (should (equal (opm-test-strings) '("binom(m, k)" "√(n)")))
-    (org-pretty-math-set-display 'hybrid)
-    (should (equal (opm-test-strings) '("√(n)")))
+    (insert "A \\(\\binom{m}{k}\\) B \\(\\sqrt{n}\\).\n\n"
+            "\\[\n\\tbinom n2\n\\]\n\n"
+            "\\begin{equation*}\n\\dbinom{n+1}{k}\n\\end{equation*}\n\n")
+    (let ((org-pretty-math-time-budget nil))
+      (cl-letf (((symbol-function 'org-pretty-math--preview-offer)
+                 (lambda (&rest _) (ert-fail "Unexpected LaTeX fallback"))))
+        (dolist (mode '(pretty hybrid pretty))
+          (org-pretty-math-set-display mode)
+          (jit-lock-fontify-now)
+          (should (equal (opm-test-strings)
+                         '("binom(m, k)" "√(n)" "binom(n, 2)" "binom(n+1, k)"))))))
     (goto-char 4)
     (should (org-pretty-math--ignore-preview))))
 

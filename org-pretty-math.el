@@ -34,21 +34,9 @@
   :group 'org-pretty-math :type 'boolean)
 
 (defcustom org-pretty-math-auto-preview t
-  "Allow Hybrid to run LaTeX for complex or unsupported formulas.
+  "Allow Hybrid to run LaTeX when Pretty cannot display a formula.
 Leave this off when editing untrusted documents."
   :group 'org-pretty-math :type 'boolean)
-
-(defcustom org-pretty-math-complex-regexp
-  (rx (or "\n" (seq "\\" (or "begin" "sfrac"
-                             "binom" "tbinom" "dbinom" "substack" "underbrace" "xrightarrow") word-end)))
-  "Pattern identifying fragments to leave to Org in Hybrid.
-For equation and equation*, match the body without the outer environment."
-  :group 'org-pretty-math :type 'regexp)
-
-(defun org-pretty-math--complex-p (value)
-  (let ((case-fold-search nil))
-    (and (eq org-pretty-math-display 'hybrid)
-         (string-match-p org-pretty-math-complex-regexp value))))
 
 (defun org-pretty-math--parse-cached (body)
   (let ((key (gethash body org-pretty-math--cache 'absent)))
@@ -84,8 +72,7 @@ For equation and equation*, match the body without the outer environment."
                              (group (* anything)) "\\end{" (backref 1) "}" (* space) string-end)
                          value)
                         (string-trim (match-string-no-properties 2 value)))))
-        (if (and body (not (string-empty-p body)) (not (string-search "\n" body))
-                 (not (org-pretty-math--complex-p body)))
+        (if (and body (not (string-empty-p body)) (not (string-search "\n" body)))
             (list end body)
           (org-pretty-math--preview-offer beg end)
           nil)))
@@ -98,8 +85,7 @@ For equation and equation*, match the body without the outer environment."
                         (not (string-prefix-p "$$" value))) 1 2)))
         (when (and (= (- end beg) (length value)) (> (length value) (* 2 n)))
           (let ((line (and (<= (length value) 4100) (org-pretty-math--normalize-display value))))
-            (if (and line (not (string-match-p "\n" line))
-                     (not (org-pretty-math--complex-p line)))
+            (if (and line (not (string-match-p "\n" line)))
                 (list end (substring-no-properties line n (- n)))
               (org-pretty-math--preview-offer beg end)
               nil))))))))
@@ -352,7 +338,9 @@ Nil selects source in Pretty and LaTeX in Hybrid."
 
 ;;;###autoload
 (defun org-pretty-math-set-display (mode)
-  "Select MODE, either ‘source’, ‘pretty’ or ‘hybrid’, in this buffer."
+  "Select MODE, either ‘source’, ‘pretty’ or ‘hybrid’, in this buffer.
+Pretty and Hybrid render the same formulas as text.  For the rest,
+Pretty keeps the source and Hybrid can request a LaTeX preview."
   (interactive (list (intern (completing-read "Math: " '("source" "pretty" "hybrid") nil t))))
   (unless (memq mode '(pretty source hybrid)) (user-error "Unknown display %s" mode))
   (setq org-pretty-math-display mode)
