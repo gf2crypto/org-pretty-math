@@ -41,11 +41,30 @@
 Проверьте скобки в \(\frac{1}{2x}\) и \(\frac{a+b}{c+d}\),
 размер индексов в \(\frac{x_i^2}{2n}\) и размер дроби в \(q^{\frac{k+1}{n}}\).
 
-Для вложенной дроби \(\frac{1}{1+\frac{1}{n}}\) в Pretty виден исходник.
-В Hybrid эту формулу набирает LaTeX.
+Для вложенных дробей \(\frac{1}{1+\frac{1}{n}}\) и
+\(\frac{\frac12}{\frac34}\) проверьте скобки в числителе и знаменателе.
 
 Сравните \(\sfrac12\), \(\sfrac{a}{b}\), \(N^{\sfrac14}\),
 \(\sfrac{a+b}{c+d}\) и \(\frac{1}{N^{\sfrac14}}\).
+
+** Подписи и пределы
+
+Сравните \(\underbrace{a+\cdots+a}_{n}=na\) с отдельной формулой.
+
+\[
+  \underbrace{a_1+\cdots+a_n}_{n\text{ слагаемых}}
+  \stackrel{?}{=}
+  \overbrace{b_1+\cdots+b_k}^{k\text{ слагаемых}}
+\]
+
+\[
+  \sum_{\substack{i+j=n\\i,j\ge 0}} x_i y_j = \boxed{z_n}
+\]
+
+Сравните \(\widehat{AB}\), \(\widetilde{XY}\), \(\mathcal{A'}\),
+\(\pmb{x}\) и \(\mathop{\boldsymbol{\mathrm{coeff}}}(x)\).
+
+\[ \widehat{ABC} + \widetilde{XYZ} = \vec{PQ} \]
 
 ** Стрелки с подписями
 
@@ -135,6 +154,41 @@
      0, & x=0, \\
     x^2, & x>0.
   \end{cases}
+\]
+
+** NiceMatrix и NiceArray
+
+Измените масштаб и проверьте, что заголовки остаются над скобками,
+а буква \(m\) стоит напротив средней строки.
+
+\[
+  A=\begin{NiceMatrix}[columns-width=4mm]
+    i & j & k & \\
+    1 & 0 & 1 & \Block{3-1}{m} \\
+    0 & 1 & 0 & \\
+    1 & 1 & 0 & \\
+    \CodeAfter
+    \SubMatrix({2-1}{4-3})
+    \SubMatrix{.}{2-1}{4-3}{\}}[xshift=4mm]
+  \end{NiceMatrix}
+\]
+
+В следующей матрице скобка над единичной матрицей заканчивается
+перед выделенным столбцом.
+
+\[
+  \begin{NiceArray}{cccc}[first-row,first-col,last-col,margin]
+    \CodeBefore
+    \columncolor{red!15}{4-4}
+    \Body
+      &   &   &   &   & \\
+    x & 1 & 0 & 0 & 5 & \\
+    y & 0 & 1 & 0 & 6 & \\
+    z & 0 & 0 & 1 & 7 & \\
+    \CodeAfter
+    \SubMatrix{\{}{1-1}{3-4}{.}
+    \OverBrace{1-1}{3-3}{I_3}
+  \end{NiceArray}
 \]
 
 ** Математические таблицы

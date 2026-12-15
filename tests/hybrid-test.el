@@ -349,6 +349,41 @@
     (org-pretty-math--fontify 1 (point-max))
     (should-not (opm-test-images))))
 
+(ert-deftest opm-extended-math-and-specialized-environments ()
+  (opm-test-preview-buffer
+    (erase-buffer)
+    (insert "A \\(\\frac{a}{b+\\frac12}\\) B.\n\n"
+            "\\[\\underbrace{a+b}_{k}\\stackrel{?}{=}\\overbrace{c+d}^{j}\\]\n\n"
+            "\\begin{NiceMatrix}\na&b\\\\c&d\\\\\\cline{1-2}u&v\n"
+            "\\CodeAfter\\SubMatrix({1-1}{2-2})\n\\end{NiceMatrix}\n\n"
+            "\\begin{algorithm}\nx\n\\end{algorithm}\n\n"
+            "\\begin{pchstack}\nx\n\\end{pchstack}\n\n"
+            "\\begin{tikzpicture}\nx\n\\end{tikzpicture}\n\n"
+            "\\[\\begin{NiceMatrix}x\\CodeAfter\\unknown\\end{NiceMatrix}\\]\n\n")
+    (let* ((source (buffer-string))
+           (org-export-use-babel nil)
+           (export (org-export-as 'latex nil nil t)))
+      (dolist (mode '(pretty hybrid pretty hybrid))
+        (org-pretty-math-set-display mode)
+        (jit-lock-fontify-now)
+        (should (length= (opm-test-overlays) 3))
+        (should (= (length (opm-test-images)) (if (eq mode 'hybrid) 4 0)))
+        (let ((ov (car (overlays-at (save-excursion (goto-char 1) (search-forward "SubMatrix"))))))
+          (should (length= (overlay-get ov 'org-pretty-math-lines) 4))
+          (let ((before (overlay-get ov 'before-string)))
+            (org-pretty-math--recenter)
+            (should (equal-including-properties before (overlay-get ov 'before-string)))))
+        (should (equal source (buffer-string)))
+        (should (equal export (org-export-as 'latex nil nil t))))
+      (goto-char 1)
+      (search-forward "SubMatrix")
+      (org-pretty-math--move)
+      (should-not (get-char-property (point) 'org-pretty-math))
+      (goto-char (point-max))
+      (org-pretty-math--move)
+      (jit-lock-fontify-now)
+      (should (length= (opm-test-overlays) 3)))))
+
 (ert-deftest opm-arrow-edit-zoom-and-fallback ()
   (opm-test-preview-buffer
     (erase-buffer)

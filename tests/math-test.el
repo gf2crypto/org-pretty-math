@@ -376,7 +376,7 @@
   (dolist (pair '(("a\\stackrel{?}{=}b" . " ?\na=b")
                   ("A\\underbrace{a+b+c}_{m}B" . "Aa+b+cB\n ╰─┬─╯\n   m")
                   ("A\\overbrace{a+b}^{k}B" . "  k\n ╭┴╮\nAa+bB")
-                  ("\\sum_{\\substack{i=1\\\\j=2}}x" . "∑   x\n i=1\n j=2")
+                  ("\\sum_{\\substack{i=1\\\\j=2}}x" . " ∑ x\ni=1\nj=2")
                   ("\\widehat{ab}" . "ˆ\nab")
                   ("\\vec{xy}" . "⟶\nxy")
                   ("\\left.x\\right|_{x=0}" . "x|_{x=0}")
@@ -390,7 +390,7 @@
   (dolist (pair '(("\\underbrace{x+y}_{k}" . "(x+y)⏟_{k}")
                   ("a\\stackrel{?}{=}b" . "a≟b")
                   ("\\sum_{\\substack{i=1\\\\j=2}}x" . "∑_{i=1; j=2}x")
-                  ("\\begin{array}{c|c}a&b\\\\\\hline c&d\\end{array}" . "(a │ b; ─c │ d)")
+                  ("\\begin{array}{c|c}a&b\\\\\\hline c&d\\end{array}" . "(a │ b; ┄ c │ d)")
                   ("\\begin{pmatrix}a&&c\\\\&b&\\end{pmatrix}" . "(a,  , c;  , b,  )")))
     (should (equal (org-pretty-math--render (org-pretty-math--parse (car pair)) nil t)
                    (cdr pair))))
@@ -398,6 +398,48 @@
                  "\\overbrace{x}^{\\bad}" "\\underbrace{\\bad}_a" "\\stackrel{\\bad}{=}"
                  "\\bigg x" "\\left.x\\right" "\\left(x\\right]"))
     (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-nice-matrix-and-array ()
+  (dolist (entry '(("\\begin{NiceMatrix}a&b\\\\c&d\\end{NiceMatrix}" . "a  b\nc  d")
+                   ("\\begin{pNiceMatrix}a&b\\\\c&d\\end{pNiceMatrix}" . "⎛a  b⎞\n⎝c  d⎠")
+                   ("\\begin{NiceMatrix}\\Block{2-2}{z}&&1\\\\&&2\\end{NiceMatrix}" . " z    1\n      2")
+                   ("\\begin{NiceMatrix}x&y\\\\q&p\\CodeAfter\\UnderBrace{2-1}{2-2}{k}\\end{NiceMatrix}"
+                    . "x  y\nq  p\n╰┬╯\n k")))
+    (should (equal (opm-test-draw (car entry)) (cdr entry))))
+  (should (equal (opm-test-draw
+                  (concat "\\setcounter{MaxMatrixCols}{12}\\begin{NiceMatrix}[columns-width=4mm]"
+                          "i&j&\\\\a&b&\\Block{2-1}{L}\\\\c&d&\\\\\n\n"
+                          "\\CodeAfter\\SubMatrix({2-1}{3-2})"
+                          "\\SubMatrix{.}{2-1}{3-2}{\\}}[xshift=4mm]\\end{NiceMatrix}"))
+                 "  i   j\n⎛ a   b  ⎞⎫ L\n⎝ c   d  ⎠⎭"))
+  (let* ((body (concat "\\begin{NiceArray}{cc}[first-row,first-col,last-col,margin]"
+                       "\\CodeBefore\\columncolor{red!15}{2-2}\\Body &&&\\\\x&a&b&\\\\y&c&d&\\\\z&e&f&\\\\"
+                       "\\CodeAfter\\SubMatrix{\\{}{1-1}{3-2}{.}%[left-xshift=2pt]\n"
+                       "\\OverBrace{1-1}{2-2}{N-2}\\end{NiceArray}"))
+         (s (opm-test-draw body)))
+    (should (equal s "    N-2\n   ╭─┴─╮\nx ⎧ a  b\ny ⎨ c  d\nz ⎩ e  f"))
+    (should (plist-get (car (get-text-property (string-search "b" s) 'face s)) :background))
+    (should-not (consp (get-text-property (string-search "a" s) 'face s)))))
+
+(ert-deftest opm-nice-refuses-unsupported-and-invalid-layouts ()
+  (dolist (inner '("[unknown]a&b" "a&b\\CodeAfter\\tikz{bad}"
+                   "\\CodeBefore\\columncolor{unknown}{2}\\Body a&b"
+                   "\\Block{3-1}{a}&b" "\\Block{1-0}{a}&b" "\\Block{1-2}{a}&b"
+                   "a&b\\CodeAfter\\SubMatrix({1-1}{1-3})"
+                   "a&b\\CodeAfter\\OverBrace{2-1}{1-2}{b}"
+                   "a&b\\CodeAfter\\UnderBrace{1-1}{1-2}{\\unknown}"
+                   "a&b\\CodeAfter\\SubMatrix({1-1}{1-2})[draw=red]"
+                   "\\Block{9999-9999}{a}"))
+    (should-not (opm-test-draw (concat "\\begin{NiceMatrix}" inner "\\end{NiceMatrix}"))))
+  (should-not (opm-test-draw "\\setcounter{other}{1}x")))
+
+(ert-deftest opm-label-and-size-variants ()
+  (should (equal (opm-test-draw "\\sum^n_{\\substack{i=1\\\\j=2}}x")
+                 " n\n ∑ x\ni=1\nj=2"))
+  (should (equal (opm-test-draw "\\hskip2.3pt{\\gets\\!\\!\\mbox{\\small$\\$$\\normalsize}}") " ←$"))
+  (should (equal (opm-test-draw "\\begin{multline*}\\biggl\\{a\\\\b\\biggr\\}\\end{multline*}") "{a\nb}"))
+  (should-not (opm-test-draw "\\begin{multline*}\\left(a\\\\b\\right)\\end{multline*}"))
+  (should (equal (opm-test-draw "\\not<\\not>") "≮≯")))
 
 (ert-deftest opm-labelled-arrows ()
   (dolist (name '("xleftarrow" "xrightarrow"))
