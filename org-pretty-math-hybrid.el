@@ -98,8 +98,10 @@ Called without arguments in the source buffer.  Return nil for no template.")
           (goto-char beg)
           (beginning-of-line)
           (when (re-search-forward
-                 (rx bol (* blank) "#+" (or "latex_" "setupfile:" "include:"
-                                           "language:" "startup:")) limit t)
+                 (rx bol (* blank)
+                     (or "\\SetKwFunction"
+                         (seq "#+" (or "latex_" "setupfile:" "include:" "language:" "startup:"
+                                       "begin_algorithm" "end_algorithm")))) limit t)
             (run-hooks 'org-pretty-math--header-change-hook)
             (when org-pretty-math--preview-preamble
               (org-pretty-math--preview-clear)

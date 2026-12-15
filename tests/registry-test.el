@@ -218,6 +218,26 @@
     (org-pretty-math-scan-preamble)
     (should (equal (org-pretty-math--unknown) '(("unknownbar" . 1))))))
 
+(ert-deftest opm-auto-algorithm-functions-are-local ()
+  (opm-test-with-registry
+    (insert "#+LATEX_HEADER: \\SetKwFunction{SizeOf}{Size}\n"
+            "#+begin_src text\n\\SetKwFunction{Fake}{Fake}\n#+end_src\n"
+            "#+begin_algorithm*\n\\SetKwFunction{Nrows}{Nrows}\n"
+            "\\(\\Nrows(G)+\\SizeOf{x}\\)\n#+end_algorithm*\n\n")
+    (org-pretty-math-mode 1)
+    (jit-lock-fontify-now)
+    (should (equal (opm-test-strings) '("Nrows(G)+Size(x)")))
+    (should-not (opm-test-draw "\\Fake(x)"))
+    (with-temp-buffer (should-not (opm-test-draw "\\Nrows(G)")))
+    (goto-char 1)
+    (search-forward "{Nrows}{Nrows}")
+    (replace-match "{Nrows}{Rows}" t t)
+    (should org-pretty-math--preamble-timer)
+    (goto-char (point-max))
+    (org-pretty-math-refresh-preamble)
+    (jit-lock-fontify-now)
+    (should (equal (opm-test-strings) '("Rows(G)+Size(x)")))))
+
 (ert-deftest opm-auto-local-declarations-and-priority ()
   (opm-test-with-registry
     (let ((org-pretty-math-auto-profile-function nil)

@@ -108,7 +108,7 @@
                      "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod" "alert" "ensuremath"
                      "limits" "nolimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "bigg" "Bigg" "not" "!"
-                     "qed" "qedhere" "label" "pmb" "mathop" "boxed" "hskip"
+                     "qed" "qedhere" "label" "pmb" "mathop" "boxed" "hskip" "hspace"
                      "textrm" "textsf" "texttt" "textsc" "mbox"
                      "color" "textcolor" "normalcolor" "displaystyle" "textstyle"
                      "scriptstyle" "scriptscriptstyle" "small" "footnotesize"
@@ -118,6 +118,26 @@
                      "UnderBrace" "Block" "columncolor" "setcounter"))))
 
 (defvar org-pretty-math--budget nil)
+
+(defun org-pretty-math--hspace (length)
+  "Approximate a literal TeX LENGTH without constructing unbounded padding."
+  (unless (string-match
+           (rx string-start (* blank)
+               (group (or (seq (repeat 1 6 digit) (? "." (* digit))) (seq "." (+ digit))))
+               (* blank) (group (or "pt" "em" "ex" "mm" "cm" "in"))
+               (? (+ blank) "minus" (+ blank) (group (in "1-9") (* digit) "fil" (? "l" (? "l"))))
+               (* blank) string-end)
+           length)
+    (throw 'unsupported nil))
+  ;; Infinitely shrinkable glue is a TeX page-layout device.  In a
+  ;; centered Emacs display it can shrink all the way to zero.
+  (let* ((factor (cdr (assoc (match-string 2 length)
+                             '(("pt" . 1.0) ("em" . 12.0) ("ex" . 6.0)
+                               ("mm" . 2.845) ("cm" . 28.45) ("in" . 72.27)))))
+         (pt (* factor (string-to-number (match-string 1 length)))))
+    (cond ((or (zerop pt) (match-string 3 length)) '(metadata))
+          ((> pt 96) (throw 'unsupported nil))
+          (t (list 'literal (make-string (max 1 (round (/ pt 2.0))) ? ))))))
 
 (defun org-pretty-math--operator-space-p (left right)
   "Check the adjacent atoms of LEFT and RIGHT through expanded macros."
@@ -456,6 +476,23 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                          (unless (and (eq (take) ?}) (<= from to count)) (fail))
                          (cl-loop for col from (1- from) below to do (aset partial col t)))))
                    (space)))))
+           (tabular-cell (depth)
+             ;; Unlike array, tabular is in text mode.  Interpret only
+             ;; delimited math and plain numeric or punctuation cells.
+             (space)
+             (let ((cell
+                    (cond
+                     ((at "\\(")
+                      (cl-incf i 2)
+                      (prog1 (sequence-of depth 'tabular-math)
+                        (unless (at "\\)") (fail))
+                        (cl-incf i 2)))
+                     ((eq (peek) ?$) (take) (sequence-of depth ?$))
+                     ((eql i (string-match (rx (+ (in "0-9.,:;=+()<>/-"))) body i))
+                      (setq i (match-end 0))
+                      (list (list 'literal (match-string 0 body)))))))
+               (space)
+               (cons 1 cell)))
            (array-cell (depth spec index col count &optional carry)
              (space)
              (if (not (and spec (at "\\multicolumn")))
@@ -542,10 +579,12 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                  (when (eq (peek) ?*) (take))
                                  (substring body start i)))
                     (close (concat "\\end{" name "}"))
-                    (grid (member name org-pretty-math--grid-names))
+                    (tabular (and (zerop depth) (equal name "tabular")))
+                    (grid (or tabular (member name org-pretty-math--grid-names)))
                     (nice (cdr (assoc name org-pretty-math--nice-names)))
                     (cases (equal name "cases"))
-                    (align (member name '("align" "align*" "aligned" "split")))
+                    (eqnarray (member name '("eqnarray" "eqnarray*")))
+                    (align (or eqnarray (member name '("align" "align*" "aligned" "split"))))
                     (carry (when (member name '("multline" "multline*" "multlined")) (list nil)))
                     columns aligned rows spec options colors blocks decorations (index 0))
                (unless (and (eq (take) ?})
@@ -573,7 +612,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                        (push (append (nice-pair t) (list color)) colors)))
                    (unless (at "\\Body") (fail))
                    (cl-incf i (length "\\Body"))))
-               (when (equal name "array")
+               (when (or tabular (equal name "array"))
                  (setq spec (org-pretty-math--array-spec (column-spec 0))
                        columns (length (org-pretty-math--array-columns spec))))
                (space)
@@ -584,17 +623,18 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (while more
                      (space)
                      (let* ((cell
-                             (if (and nice (at "\\Block"))
-                                 (progn
-                                   (cl-incf i (length "\\Block"))
-                                   (push (append (list index col) (nice-pair)
-                                                 (list (argument (1+ depth)))) blocks)
-                                   (space)
-                                   '(1))
-                               (array-cell (1+ depth) spec index col columns carry)))
+                             (cond
+                              (tabular (tabular-cell (1+ depth)))
+                              ((and nice (at "\\Block"))
+                               (cl-incf i (length "\\Block"))
+                               (push (append (list index col) (nice-pair)
+                                             (list (argument (1+ depth)))) blocks)
+                               (space)
+                               '(1))
+                              (t (array-cell (1+ depth) spec index col columns carry))))
                             (size (car cell)))
                        (cl-incf col size)
-                       (when (and spec (> col columns)) (fail))
+                       (when (or (and spec (> col columns)) (and eqnarray (> col 3))) (fail))
                        (push (cdr cell) row)
                        (dotimes (_ (1- size)) (push nil row)))
                      (setq more (eq (peek) ?&))
@@ -617,7 +657,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                          (grid
                           (unless columns (setq columns (length row)))
                           (unless (length= row columns) (fail)))
-                         ((and (length= row 3) (equal (cadr row) '((literal "="))))
+                         ((and (length= row 3) (or eqnarray (equal (cadr row) '((literal "=")))))
                           (setq row (list (car row) (append (cadr row) (nth 2 row))))))
                    (push row rows)
                    (cl-incf index))
@@ -683,6 +723,12 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (cond
                 ((eq (car-safe rule) 'scale) (scale-argument depth))
                 ((eq (car-safe rule) 'unsupported) (fail))
+                ((eq (car-safe rule) 'function-name)
+                 (space)
+                 (let ((label (list 'style "texttt" (list (list 'operator (cadr rule))))))
+                   (if (not (eq (peek) ?{)) label
+                     (list 'group name (append (list label '(literal "("))
+                                               (argument (1+ depth)) '((literal ")")))))))
                 (rule (expand name rule depth))
                 ((equal name "setcounter")
                  (unless (eql i (string-match
@@ -697,6 +743,9 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                 ((equal name "begin") (table depth))
                 ((equal name "ensuremath") (list 'group name (argument (1+ depth))))
                 ((member name '("qed" "qedhere")) '(symbol "□"))
+                ((equal name "hspace")
+                 (when (eq (peek) ?*) (take))
+                 (org-pretty-math--hspace (literal-group (rx (+ (or blank (in "0-9a-z.")))))))
                 ((equal name "hskip")
                  (space)
                  (unless (eql i (string-match (rx (group (repeat 1 2 digit) (? "." (+ digit))) "pt") body i))
@@ -880,6 +929,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (push (list 'operator (match-string 1 body)) nodes)
                  (setq i (1- (match-end 0))))
                (while (and (peek) (not (eq (peek) grouped))
+                           (not (and (eq grouped 'tabular-math) (at "\\)")))
                            (not (and (eq grouped 'stack-line)
                                      (or (eq (peek) ?}) (at "\\\\") (at "\\end{"))))
                            (not (and (eq grouped 'cell)
@@ -960,7 +1010,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (if carry
                    (progn (when (assoc "middle" pairs) (fail)) (setcar carry pairs))
                  (when pairs (fail)))
-               (unless (memq grouped '(cell stack-line))
+               (when (and (eq grouped 'tabular-math) (null nodes)) (fail))
+               (unless (memq grouped '(cell stack-line tabular-math))
                  (when grouped (unless (eq (take) grouped) (fail)))
                  (unless (or nodes allow-empty) (fail)))
                (if (zerop switches) (nreverse nodes)

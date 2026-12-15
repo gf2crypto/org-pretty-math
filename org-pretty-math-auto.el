@@ -95,6 +95,15 @@ Skip nested definitions, comments and conditional branches."
            ((string-prefix-p "if" kind) (cl-incf conditional))
            ((equal kind "fi") (setq conditional (max 0 (1- conditional))))
            ((> conditional 0))
+           ((equal kind "SetKwFunction")
+            ;; algorithm2e defines a function name with an optional call
+            ;; argument.  Keep only literal names, never TeX in the label.
+            (let ((key (org-pretty-math--tex-group))
+                  (label (org-pretty-math--tex-group)))
+              (when (and key label
+                         (string-match-p (rx string-start (+ (in "a-zA-Z")) string-end) key)
+                         (string-match-p (rx string-start alpha (* (or alnum "-")) string-end) label))
+                (push (list 'rule key (list 'function-name label) nil) events))))
            ((member kind '("input" "include" "usepackage" "RequirePackage"
                            "documentclass" "LoadClass" "LoadClassWithOptions"))
             (org-pretty-math--tex-group t)
@@ -138,12 +147,28 @@ Skip nested definitions, comments and conditional branches."
                     (rx (group (or "latex_header" "latex_header_extra"
                                    "latex_class" "setupfile" "include"
                                    "begin_src" "begin_example" "begin_export"
-                                   "begin_comment"))
+                                   "begin_comment" (seq "begin_algorithm" (? "*"))))
                         (or ":" blank eol) (* blank) (group (* nonl)))))
           (let ((key (downcase (match-string-no-properties 1)))
                 (value (string-trim (match-string-no-properties 2))))
             (goto-char (line-end-position))
             (cond
+             ((string-prefix-p "begin_algorithm" key)
+              ;; Some Org slides place declarations directly in the
+              ;; algorithm block.  Do not treat the whole block as TeX.
+              (let ((end (save-excursion
+                           (when (re-search-forward
+                                  (concat "^[ \t]*#\\+end_" (regexp-quote (substring key 6)) "[ \t]*$")
+                                  nil t)
+                             (point)))))
+                (when end
+                  (while (re-search-forward
+                          (rx bol (* blank) (group "\\SetKwFunction" (* blank)
+                                                   "{" (+ alpha) "}" (* blank)
+                                                   "{" (+ (or alnum "-")) "}")
+                              (* blank) (? "%" (* nonl)) eol) end t)
+                    (push (list 'extra (match-string-no-properties 1)) events))
+                  (goto-char end))))
              ((string-prefix-p "begin_" key)
               (unless (re-search-forward (concat "^[ \t]*#\\+end_" (substring key 6) "[ \t]*$") nil t)
                 (goto-char (point-max))))

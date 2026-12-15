@@ -101,8 +101,8 @@ Leave this off when editing untrusted documents."
              (math (and (<= (length value) 4100)
                         (string-match-p
                          (rx string-start (* blank) "\\begin{"
-                             (or (seq (or "equation" "align" "gather" "multline") (? "*"))
-                                 "aligned" "split" "gathered" "multlined"
+                             (or (seq (or "equation" "eqnarray" "align" "gather" "multline") (? "*"))
+                                 "aligned" "split" "gathered" "multlined" "tabular"
                                  (regexp (regexp-opt org-pretty-math--grid-names))) "}")
                          value))))
         (if math

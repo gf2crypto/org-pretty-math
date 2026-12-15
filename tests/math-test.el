@@ -282,6 +282,41 @@
                  "\\begin{aligned}a&=1\\\\\\begin{matrix}x\\end{pmatrix}\\end{aligned}"))
     (should-not (opm-test-draw bad))))
 
+(ert-deftest opm-eqnarray-columns-and-matrix-separators ()
+  (dolist (name '("eqnarray" "eqnarray*"))
+    (should (equal (opm-test-draw (format "\\begin{%s}x&=&1\\\\a+b&\\le&2\\end{%s}" name name))
+                   "  x=1\na+b≤2"))
+    (should (equal (opm-test-draw
+                    (format "\\begin{%s}A=\\begin{pmatrix}1&2\\end{pmatrix}\\\\b=3\\end{%s}"
+                            name name))
+                   "A=(1 2)\n  b=3")))
+  (dolist (bad '("\\begin{eqnarray}a&b&c&d\\end{eqnarray}"
+                 "\\begin{eqnarray*}a&=&b\\end{eqnarray}"
+                 "\\begin{eqnarray}a&=&\\bad\\end{eqnarray}"))
+    (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-bounded-horizontal-space ()
+  (should (org-pretty-math--known-p "hspace"))
+  (should (equal (opm-test-draw "a\\hspace{2pt}b") "a b"))
+  (should (equal (opm-test-draw "a\\hspace*{.5em}b") "a   b"))
+  (should (equal (opm-test-draw "a\\hspace{0mm}b") "ab"))
+  (should (equal (opm-test-draw "\\hspace{10000pt minus 1fil}\\begin{pmatrix}1&2\\end{pmatrix}")
+                 "(1 2)"))
+  (dolist (bad '("\\hspace{10000pt}x" "\\hspace{2\\linewidth}x" "\\hspace{1em plus}x"
+                 "\\hspace{-3pt}x" "\\hspace{1pt minus 0fil}x" "\\hspace{1.2.3pt}x"))
+    (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-tabular-math-only ()
+  (should (equal (opm-test-draw
+                  (concat "\\begin{tabular}{ccc}\\(a_1\\)&=&$b$\\\\"
+                          "&\\(\\vdots\\)&\\\\(1&0&2)\\end{tabular}"))
+                 "a_{1}  =  b\n       ⋮\n (1    0  2)"))
+  (should (equal (opm-test-draw "\\begin{tabular}{c|c}$x$&0\\\\\\hline 1&\\(\\alpha\\)\\end{tabular}")
+                 (opm-test-draw "\\begin{array}{c|c}x&0\\\\\\hline 1&\\alpha\\end{array}")))
+  (dolist (bad '("words&$a$" "$x&y$&1" "\\(x&y\\)&2" "\\(x$&y" "1&$\\unknown$"
+                 "\\(12\\)&3&4" "1&\\textbf{XYZ}" "$$x$$&1"))
+    (should-not (opm-test-draw (concat "\\begin{tabular}{cc}" bad "\\end{tabular}")))))
+
 (ert-deftest opm-array-alignment-and-rules ()
   (should (equal (opm-test-draw
                   (concat "\\begin{array}{|l|c|r|}\\hline a&b&c\\\\\\hline\n"
