@@ -19,6 +19,11 @@
 
 \(A\preceq B\), \(P\not\ll Q\), \(x\gtrsim y\), \(a\equiv b\pmod{7}\).
 
+Сравните \(A\cong B\), \(A\simeq B\), \(a\sim b\) и \(a\thicksim b\).
+
+\(A\sqsubseteq B\implies A\sqcup B=B\), \(f\colon X\hookrightarrow Y\),
+\(\bigsqcup\limits_{i=1}^{n} A_i\), \(\oint\limits_C f(z)\,dz\).
+
 Сравните \(\ell\), \(\boldsymbol{\ell}\) и \(\boldsymbol{l}\).
 
 \[

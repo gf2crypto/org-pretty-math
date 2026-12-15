@@ -284,6 +284,34 @@ Emacs вариантам =compact=, =linear= и =latex= соответствую
 
 * Обозначения
 
+** Стандартные символы
+
+В Pretty и Hybrid команды из таблицы работают без пользовательских
+правил и запуска LaTeX. В каждой строке знаки идут в порядке команд.
+Примеры с индексами есть в [[file:examples/typography-demo.org][демонстрационном файле]].
+
+| Команды | Отображение |
+|---------+-------------|
+| =\bot=, =\Box=, =\square=, =\bullet=, =\diamond= | ⊥ □ □ ∙ ⋄ |
+| =\odot=, =\ominus=, =\oslash=, =\boxplus=, =\boxtimes= | ⊙ ⊖ ⊘ ⊞ ⊠ |
+| =\cong=, =\simeq=, =\backsimeq=, =\asymp=, =\propto= | ≅ ≃ ⋍ ≍ ∝ |
+| =\doteq=, =\triangleq=, =\thicksim=, =\lll=, =\ggg= | ≐ ≜ *∼* ⋘ ⋙ |
+| =\sqcup=, =\sqcap=, =\sqsubset=, =\sqsupset=, =\sqsubseteq=, =\sqsupseteq= | ⊔ ⊓ ⊏ ⊐ ⊑ ⊒ |
+| =\supsetneq=, =\uplus=, =\biguplus=, =\bigsqcup=, =\bigsqcap= | ⊋ ⊎ ⨄ ⨆ ⨅ |
+| =\neg=, =\land=, =\lor=, =\implies=, =\impliedby=, =\models=, =\vdash=, =\nexists= | ¬ ∧ ∨ ⟹ ⟸ ⊧ ⊢ ∄ |
+| =\rightsquigarrow=, =\hookrightarrow=, =\hookleftarrow=, =\twoheadrightarrow=, =\twoheadleftarrow= | ⇝ ↪ ↩ ↠ ↞ |
+| =\updownarrow=, =\Uparrow=, =\Downarrow=, =\Updownarrow= | ↕ ⇑ ⇓ ⇕ |
+| =\nearrow=, =\searrow=, =\nwarrow=, =\swarrow= | ↗ ↘ ↖ ↙ |
+| =\iint=, =\iiint=, =\iiiint=, =\oint=, =\oiint=, =\oiiint= | ∬ ∭ ⨌ ∮ ∯ ∰ |
+| =\hbar=, =\hslash=, =\aleph=, =\Re=, =\Im= | ℏ ℏ ℵ ℜ ℑ |
+
+Для =\thicksim= Emacs запрашивает жирное начертание знака ∼.
+Различие с =\sim= зависит от шрифта. Для пустого множества используйте
+=\emptyset= или =\varnothing=. Команда =\empty= в LaTeX имеет пустое
+раскрытие, поэтому пакет не заменяет её знаком ∅.
+
+** Имена операторов
+
 Имена операторов в =\operatorname{...}= набираются прямым шрифтом.
 Между оператором и буквой ставится тонкий пробел. Например, если
 =\code{C}= раскрывается в =\mathcal{C}=, обе записи
@@ -295,6 +323,8 @@ Emacs вариантам =compact=, =linear= и =latex= соответствую
 даёт ≪̸, а =\stackrel{\mathrm{def}}{=}= даёт ≝. Для других подписей
 над знаком равенства Hybrid использует LaTeX. У сумм, интегралов
 и пределов с =\limits= оба индекса помещаются справа от оператора.
+
+** Пользовательские команды
 
 В быстром старте действуют встроенные правила. Чтобы добавить собственные,
 сохраните, например, следующий код в =~/.emacs.d/my-math.el= и выберите

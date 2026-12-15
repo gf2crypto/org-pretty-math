@@ -30,6 +30,65 @@
                    ("x^{q^{m-1}}" . "x^{q^{m-1}}")))
     (should (equal (opm-test-draw (car entry)) (cdr entry)))))
 
+(defconst opm-test-symbol-groups
+  '(("bot Box square bullet diamond odot ominus oslash boxplus boxtimes"
+     "⊥□□∙⋄⊙⊖⊘⊞⊠")
+    ("cong simeq backsimeq asymp propto doteq triangleq thicksim lll ggg"
+     "≅≃⋍≍∝≐≜∼⋘⋙")
+    ("sqcup sqcap sqsubset sqsupset sqsubseteq sqsupseteq supsetneq uplus biguplus bigsqcup bigsqcap"
+     "⊔⊓⊏⊐⊑⊒⊋⊎⨄⨆⨅")
+    ("neg land lor implies impliedby models vdash nexists"
+     "¬∧∨⟹⟸⊧⊢∄")
+    ("rightsquigarrow hookrightarrow hookleftarrow twoheadrightarrow twoheadleftarrow"
+     "⇝↪↩↠↞")
+    ("updownarrow Uparrow Downarrow Updownarrow nearrow searrow nwarrow swarrow"
+     "↕⇑⇓⇕↗↘↖↙")
+    ("iint iiint iiiint oint oiint oiiint"
+     "∬∭⨌∮∯∰")
+    ("hbar hslash aleph Re Im"
+     "ℏℏℵℜℑ"))
+  "Commands paired with their expected glyphs, in the same order.")
+
+(ert-deftest opm-standard-symbols-in-both-modes ()
+  (with-temp-buffer
+    (org-mode)
+    (let ((org-pretty-math-time-budget nil)
+          (org-pretty-math-relation-space "")
+          (org-pretty-math--rules (make-hash-table :test #'equal))
+          (org-pretty-math--session-rules (make-hash-table :test #'equal))
+          expected)
+      (pcase-dolist (`(,names ,glyphs) opm-test-symbol-groups)
+        (let ((commands (split-string names)))
+          (should (= (length commands) (length glyphs)))
+          (dolist (name commands)
+            (should (org-pretty-math--known-p name))
+            (insert "\\(\\" name "\\) "))
+          (push glyphs expected)
+          (insert "\n")))
+      (setq expected (apply #'concat (nreverse expected)))
+      (let ((source (buffer-string)))
+        (cl-letf (((symbol-function 'org-pretty-math--preview-offer)
+                   (lambda (&rest _) (ert-fail "Unexpected LaTeX fallback"))))
+          (dolist (mode '(pretty hybrid))
+            (org-pretty-math-set-display mode)
+            (jit-lock-fontify-now)
+            (should (equal (apply #'concat (opm-test-strings)) expected))
+            (should (equal source (buffer-string)))))))))
+
+(ert-deftest opm-standard-symbol-contexts ()
+  (should (equal (opm-test-draw "\\emptyset\\varnothing") "∅∅"))
+  (should-not (opm-test-draw "\\empty"))
+  (should-not (opm-test-draw "\\botUnknown"))
+  (should (equal (opm-test-draw "\\oiint\\limits_S\\bigsqcup\\nolimits_i A_i")
+                 "∯_{S}⨆_{i}A_{i}"))
+  (let ((org-pretty-math-relation-space " "))
+    (should (equal (opm-test-draw "A\\sqsubseteq B\\implies A\\sqcup B=B")
+                   "A ⊑ B ⟹ A⊔B = B")))
+  (let ((s (opm-test-draw "\\thicksim")))
+    (should (memq 'bold (flatten-tree (get-text-property 0 'face s)))))
+  (cl-letf (((symbol-function 'char-displayable-p) (lambda (c) (/= c ?⊔))))
+    (should-not (opm-test-draw "A\\sqcup B" t))))
+
 (ert-deftest opm-lecture-notation ()
   (dolist (pair '(("A\\preceq B\\gtrsim C" . "A⪯B≳C")
                   ("P\\not\\ll Q" . "P≪̸Q")

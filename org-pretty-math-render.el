@@ -84,6 +84,12 @@ Nil preserves the source to distinguish mathscr from mathcal."
       (and (memq (car node) '(literal symbol))
            (member (cadr node) '("=" "+" "-" "±" "∓" "≤" "≥" "<" ">" "≠" "≈" ",")))))
 
+(defconst org-pretty-math--spaced-relations
+  '("=" "∈" "∉" "→" "≤" "≥" "≠" "<" ">" "≈" "≡" "⪯" "⪰" "≳" "≲" "≪̸" "≫̸" "≝"
+    "∼" "≅" "≃" "⋍" "≍" "∝" "≐" "≜" "⋘" "⋙" "⊋" "⊏" "⊐" "⊑" "⊒" "⊧" "⊢"
+    "↔" "⟷" "⟺" "⟹" "⟸" "⇝" "↪" "↩" "↠" "↞" "↕" "⇑" "⇓" "⇕" "↗" "↘" "↖" "↙")
+  "Relations spaced according to `org-pretty-math-relation-space'.")
+
 (defun org-pretty-math--render (tree &optional graphical)
   "Render TREE.  Use raised scripts when GRAPHICAL is non-nil."
   (catch 'unsupported
@@ -191,8 +197,7 @@ Nil preserves the source to distinguish mathscr from mathcal."
                                   (not (cl-every #'char-displayable-p text)))
                          (throw 'unsupported nil))
                        (when (and (not (string-empty-p org-pretty-math-relation-space))
-                                  (member text '("=" "∈" "∉" "→" "≤" "≥" "≠" "<" ">" "≈" "≡"
-                                                 "⪯" "⪰" "≳" "≲" "≪̸" "≫̸" "≝" "↔" "⟷" "⟺")))
+                                  (member text org-pretty-math--spaced-relations))
                          (setq text (concat org-pretty-math-relation-space text
                                             org-pretty-math-relation-space)))
                        (when graphical
@@ -201,6 +206,8 @@ Nil preserves the source to distinguish mathscr from mathcal."
                          (when (> depth 0)
                            (push 'org-pretty-math-script-face (cdr face))
                            (put-text-property 0 (length text) 'display (list 'raise offset) text)))
+                       (when (and (eq kind 'symbol) (eq children 'bold))
+                         (setq face (cons 'bold (ensure-list face))))
                        (propertize text 'face face))))))
               nodes ""))))
       (when tree (draw tree 0 0.0 nil))))))

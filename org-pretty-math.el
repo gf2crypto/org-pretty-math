@@ -300,9 +300,9 @@ For equation and equation*, match the body without the outer environment."
   (org-pretty-math--clear keep-previews)
   (when (memq org-pretty-math-display '(pretty hybrid))
     (jit-lock-refontify)
-    ;; Realize the default face before char-displayable-p looks up a
-    ;; non-ASCII glyph.  On macOS the first redisplay may still be pending.
-    (when (and (not noninteractive) (display-graphic-p)) (face-font 'default))
+    ;; Resolve an actual glyph before char-displayable-p looks up fallback
+    ;; fonts.  On macOS querying the font name alone can leave faces unrealized.
+    (when (and (not noninteractive) (display-graphic-p)) (face-font 'default nil ?0))
     ;; Redisplay may reuse fontified text.  Do not depend on a new JIT
     ;; request for each line after tearing down the display overlays.
     (let ((windows (get-buffer-window-list nil nil 'visible)))

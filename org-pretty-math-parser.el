@@ -28,6 +28,23 @@
     ("iff" . "⟺") ("varkappa" . "ϰ") ("chi" . "χ") ("nmid" . "∤")
     ("prec" . "≺") ("preccurlyeq" . "≼") ("subsetneq" . "⊊") ("ni" . "∋")
     ("wedge" . "∧") ("bigwedge" . "⋀") ("vee" . "∨") ("colon" . ":")
+    ;; Some Org names denote text characters or different relations.
+    ("simeq" . "≃") ("asymp" . "≍") ("backsimeq" . "⋍") ("doteq" . "≐")
+    ("thicksim" . "∼") ("supsetneq" . "⊋")
+    ("sqsubset" . "⊏") ("sqsupset" . "⊐") ("sqsubseteq" . "⊑") ("sqsupseteq" . "⊒")
+    ("sqcup" . "⊔") ("sqcap" . "⊓") ("uplus" . "⊎")
+    ("bigsqcup" . "⨆") ("bigsqcap" . "⨅") ("biguplus" . "⨄")
+    ("odot" . "⊙") ("ominus" . "⊖") ("oslash" . "⊘") ("boxplus" . "⊞")
+    ("boxtimes" . "⊠") ("diamond" . "⋄") ("bullet" . "∙")
+    ("bot" . "⊥") ("models" . "⊧") ("vdash" . "⊢")
+    ("implies" . "⟹") ("impliedby" . "⟸")
+    ("rightsquigarrow" . "⇝") ("hookrightarrow" . "↪") ("hookleftarrow" . "↩")
+    ("twoheadrightarrow" . "↠") ("twoheadleftarrow" . "↞")
+    ("updownarrow" . "↕") ("Updownarrow" . "⇕")
+    ("nearrow" . "↗") ("searrow" . "↘") ("nwarrow" . "↖") ("swarrow" . "↙")
+    ("iint" . "∬") ("iiint" . "∭") ("iiiint" . "⨌")
+    ("oint" . "∮") ("oiint" . "∯") ("oiiint" . "∰")
+    ("Box" . "□") ("square" . "□") ("hslash" . "ℏ") ("Re" . "ℜ") ("Im" . "ℑ")
     ("ldots" . "…") ("cdots" . "⋯") ("dots" . "…") ("circ" . "∘") ("ast" . "∗")
     ("langle" . "⟨") ("rangle" . "⟩") ("lvert" . "|") ("rvert" . "|")
     ("vert" . "|") ("Vert" . "‖") ("|" . "‖") ("{" . "{") ("}" . "}")
@@ -39,7 +56,12 @@
     pi rho sigma tau upsilon chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma
     Upsilon Phi Psi Omega infty in notin le ge neq equiv approx sim cdot
     oplus otimes cap cup subset supset emptyset forall exists pm partial nabla
-    sum prod int rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow star"))
+    sum prod int rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow star
+    cong propto triangleq lll ggg neg land lor nexists Uparrow Downarrow hbar aleph"))
+
+(defconst org-pretty-math--large-operators
+  '("∑" "∏" "∫" "∬" "∭" "⨌" "∮" "∯" "∰" "⋃" "⋂" "⋀" "⨁" "⨂" "⨆" "⨅" "⨄")
+  "Symbols that accept explicit limits or nolimits.")
 
 (defconst org-pretty-math--operators
   (split-string "sin cos tan log ln exp lim sup inf max min dim gcd det ker deg arg mod bmod Pr"))
@@ -165,6 +187,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                     (symbol (org-pretty-math--symbol name)))
                (cond
                 (rule (expand name rule depth))
+                ((equal name "thicksim") (list 'symbol symbol 'bold))
                 (symbol (list 'symbol symbol))
                 ((member name '("mod" "bmod")) (list 'operator " mod"))
                 ((member name '("liminf" "limsup"))
@@ -306,7 +329,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (when (and (eq (peek) ?\\)
                             (or (eq (caar nodes) 'operator)
                                 (and (eq (caar nodes) 'symbol)
-                                     (member (cadar nodes) '("∑" "∏" "∫" "⋃" "⋂" "⨁" "⨂"))))
+                                     (member (cadar nodes) org-pretty-math--large-operators)))
                             (eql i (string-match (rx "\\" (or "limits" "nolimits")
                                                      (group (or string-end (not (in "a-zA-Z")))))
                                                  body i)))
