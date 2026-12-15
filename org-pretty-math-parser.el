@@ -86,7 +86,7 @@
 
 (defconst org-pretty-math--fonts
   '("mathbb" "mathcal" "mathscr" "mathfrak" "mathrm" "mathbf" "mathit" "mathsf"
-    "boldsymbol" "symbfit" "symup"))
+    "mathtt" "boldsymbol" "symbfit" "symup"))
 
 (defun org-pretty-math--known-p (name)
   (or (org-pretty-math--lookup name)
@@ -95,7 +95,7 @@
       (member name org-pretty-math--fonts)
       (assoc name org-pretty-math--accents)
       (cl-some (lambda (sizes) (member name sizes)) org-pretty-math--delimiter-sizes)
-      (member name '("operatorname" "text" "binom" "tbinom" "dbinom" "sqrt"
+      (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
                      "frac" "tfrac" "dfrac"
                      "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod"
                      "limits" "nolimits" "liminf" "limsup"
@@ -189,6 +189,8 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                 (rule (expand name rule depth))
                 ((equal name "thicksim") (list 'symbol symbol 'bold))
                 (symbol (list 'symbol symbol))
+                ;; Cryptocode's sampling relation is one atom, including the dollar.
+                ((equal name "sample") '(sample "←$"))
                 ((member name '("mod" "bmod")) (list 'operator " mod"))
                 ((member name '("liminf" "limsup"))
                  (list 'operator (concat "lim " (substring name 3))))

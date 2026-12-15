@@ -72,8 +72,16 @@ The word \(\vect{x}=(1,0,1)\) has weight two.
 Сравните \(\vect{x}\), \(\vect{\alpha}\), \(\matr{A}\), \(\code{C}\)
 и \(\matr{G}_{\str{pub}}\).
 
-В профиле coding-slides проверьте \(\gatr\), \(\vect[e]\) и \(\gf[q^m]\).
-В профиле book проверьте \(\bfe\) и \(\Pr{x}{A}\).
+Сравните \(x\sample X\), \(x\getsR X\) и \(x\gets X\). В первых двух
+формулах знак доллара у стрелки обозначает случайный выбор.
+
+Переключите профиль командой =M-x org-pretty-math-select-preamble=.
+Проследите, как меняется \(\negl\) при переходе от =coding-slides=
+к =crypto-slides=.
+
+- =coding-slides= — \(\gatr\), \(\vect[e]\), \(\gf[q^m]\), \(\supp{\svect}\), \((\pk,\sk)\sample\kgen(1^n)\).
+- =crypto-slides= — \(\PrivKCPA\), \(\PubKEAV\), \(\fnc{pad}\).
+- =book= — \(\bfe\), \(\Pr{x}{A}\), \(\scalarmul{\bfx}{\bfy}\).
 
 * Проверка смены темы
 

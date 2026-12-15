@@ -56,7 +56,8 @@ Nil preserves the source to distinguish mathscr from mathcal."
     ("symbfit" #x1D468 #x1D482)
     ("boldsymbol" #x1D468 #x1D482)
     ("mathbf" #x1D400 #x1D41A)
-    ("mathsf" #x1D5A0 #x1D5BA)))
+    ("mathsf" #x1D5A0 #x1D5BA)
+    ("mathtt" #x1D670 #x1D68A)))
 
 (defun org-pretty-math--styled (char alphabet)
   "Map CHAR to a Unicode mathematical ALPHABET, or reject it."
@@ -73,6 +74,8 @@ Nil preserves the source to distinguish mathscr from mathcal."
            (+ #x1D71C (- char ?Α)))
           ((and (equal alphabet "mathbb") (<= ?0 char ?9))
            (+ #x1D7D8 (- char ?0)))
+          ((and (equal alphabet "mathtt") (<= ?0 char ?9))
+           (+ #x1D7F6 (- char ?0)))
           ;; Unicode provides bold digits, but no bold italic digit series.
           ((and (member alphabet '("mathbf" "symbfit" "boldsymbol")) (<= ?0 char ?9))
            (+ #x1D7CE (- char ?0)))
@@ -107,6 +110,17 @@ Nil preserves the source to distinguish mathscr from mathcal."
                   (setq tail (cdr tail))
                   (pcase kind
                     ('group (draw children depth offset alphabet))
+                    ('sample
+                     ;; Keep the two glyphs together.  Only the dollar is
+                     ;; raised, and the relation spacing surrounds the pair.
+                     (let ((gap org-pretty-math-relation-space)
+                           (org-pretty-math-relation-space ""))
+                       (concat gap
+                               (draw (if graphical
+                                         '((symbol "←") (script ?^ ((literal "$"))))
+                                       (list (list 'symbol value)))
+                                     depth offset alphabet)
+                               gap)))
                     ('root
                      (draw (append '((symbol "√") (literal "(")) children
                                    '((literal ")"))) depth offset alphabet))
