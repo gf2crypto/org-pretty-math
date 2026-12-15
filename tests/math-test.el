@@ -204,6 +204,67 @@
           (org-pretty-math--fontify 1 (point-max))
           (should (equal (opm-test-strings) '("x+y" "z"))))))))
 
+(ert-deftest opm-physical-line-breaks-are-spaces ()
+  (dolist (body '("\\alpha\n  x" "\\frac{a+\n b}{n}" "a^{i+\n j}"
+                  "\\log\n x" "\\left(x+\n y\\right)" "\\text{two\n words}"))
+    (let ((text (opm-test-draw body)))
+      (should text)
+      (should (equal-including-properties
+               text (opm-test-draw (replace-regexp-in-string "\n *" " " body))))))
+  (dolist (bad '("x % comment\n y" "x\n \n y" "x\\\\\ny" "\\alpha\n\\unknown"))
+    (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-row-layout-and-unsupported-structures ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "\\begin{align*}\nx&=1\\\\\ny&=\\unknown\n\\end{align*}\n")
+    (should (equal (org-pretty-math--unknown) '(("unknown" . 1)))))
+  (dolist (name '("align" "align*" "aligned" "split"))
+    (should (equal (opm-test-draw
+                    (format "\\begin{%s}x&=1\\\\\nx+y&=3\\\\\n&=z\\end{%s}" name name))
+                   "  x=1\nx+y=3\n   =z")))
+  (dolist (name '("gather" "gather*" "gathered" "multline" "multline*" "multlined"))
+    (should (equal (opm-test-draw
+                    (format "\\begin{%s}a+\n b\\\\+c\\\\\\end{%s}" name name))
+                   "a+b\n+c")))
+  (dolist (bad '("\\begin{align}a&=1\\\\b&=\\unknown\\end{align}"
+                 "\\begin{align}a&=1&b&=2\\end{align}"
+                 "\\begin{align}a&=1\\\\[2pt]b&=2\\end{align}"
+                 "\\begin{aligned}a&=1\\end{split}"
+                 "\\begin{split}\\frac{x\\\\y}{2}\\end{split}"
+                 "\\begin{gather}x&=2\\end{gather}"
+                 "\\begin{aligned}x&=1\\end{aligned}+2"
+                 "\\begin{aligned}a&=1\\\\\\begin{matrix}x\\end{matrix}\\end{aligned}"))
+    (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-edit-middle-of-multiline-display ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "Above.\n\\[\n\\begin{aligned}\nx&=1\\\\\ny&=2\n\\end{aligned}\n\\]\nBelow.\n")
+    (let* ((org-pretty-math-time-budget nil)
+           (org-export-use-babel nil)
+           (before (org-export-as 'latex nil nil t)))
+      (org-pretty-math-mode 1)
+      (org-pretty-math--clear)
+      (goto-char 1)
+      (search-forward "y&")
+      (let ((mid (point)))
+        (goto-char (point-max))
+        (org-pretty-math--fontify mid (1+ mid))
+        (should (equal (opm-test-strings) '("x=1\ny=2")))
+        (let ((ov (car (opm-test-overlays))))
+          (should (string-prefix-p "\\[" (buffer-substring (overlay-start ov) (overlay-end ov))))
+          (should (string-suffix-p "\\]" (buffer-substring (overlay-start ov) (overlay-end ov)))))
+        (should (equal before (org-export-as 'latex nil nil t)))
+        (goto-char mid))
+      (org-pretty-math--move)
+      (should-not (opm-test-overlays))
+      (end-of-line)
+      (insert "+3")
+      (goto-char (point-max))
+      (org-pretty-math--move)
+      (should (equal (opm-test-strings) '("x=1\ny=2+3"))))))
+
 (ert-deftest opm-graphical-properties ()
   (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
     (let ((text (opm-test-draw "x^{q^{m-1}}" t)))
@@ -218,7 +279,7 @@
 
 (ert-deftest opm-unsupported-whole-fragment ()
   (dolist (body '("" "x^" "x^{}" "x^a^b" "x_{a" "x}" "a\\unknown{x}"
-                  "\\frac{1}{n+\\frac12}" "\\begin{align}a\\end{align}" "a\nb"
+                  "\\frac{1}{n+\\frac12}" "\\begin{array}a\\end{array}" "a\n\nb"
                   "\\mathbb" "\\text{\\unknown}" "{a+b}^2" "x%y" "^i"))
     (should-not (opm-test-draw body))))
 

@@ -132,6 +132,22 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
     "↔" "⟷" "⟺" "⟹" "⟸" "⇝" "↪" "↩" "↠" "↞" "↕" "⇑" "⇓" "⇕" "↗" "↘" "↖" "↙")
   "Relations spaced according to `org-pretty-math-relation-space'.")
 
+(defun org-pretty-math--join-rows (rows align graphical)
+  "Join rendered pairs in ROWS, keeping the alignment point for pixel layout."
+  (let ((width (when (and align (not graphical))
+                 (cl-loop for (left . _) in rows maximize (string-width left)))))
+    (mapconcat
+     (lambda (row)
+       (let* ((left (car row))
+              (line (concat left (cdr row))))
+         (when (string-empty-p line) (throw 'unsupported nil))
+         (cond (width (concat (make-string (- width (string-width left)) ?\s) line))
+               (align
+                (put-text-property 0 1 'org-pretty-math-align (length left) line)
+                line)
+               (t line))))
+     rows "\n")))
+
 (defun org-pretty-math--render (tree &optional graphical)
   "Render TREE.  Use raised scripts when GRAPHICAL is non-nil."
   (catch 'unsupported
@@ -156,6 +172,13 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
                   (setq tail (cdr tail))
                   (pcase kind
                     ('group (draw children depth offset alphabet))
+                    ('rows
+                     (org-pretty-math--join-rows
+                      (mapcar (lambda (row)
+                                (cons (draw (car row) depth offset nil (not value))
+                                      (draw (cdr row) depth offset nil (not value))))
+                              children)
+                      value graphical))
                     ('sample
                      ;; Keep the two glyphs together.  Only the dollar is
                      ;; raised, and the relation spacing surrounds the pair.

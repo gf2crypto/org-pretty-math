@@ -30,7 +30,7 @@
   "Skip invisible fragments before asking Org to parse them."
   :group 'org-pretty-math :type 'boolean)
 (defcustom org-pretty-math-center-display t
-  "Center single-line display equations rendered as text on their own line."
+  "Center display equations rendered as text on their own lines."
   :group 'org-pretty-math :type 'boolean)
 
 (defcustom org-pretty-math-auto-preview t
@@ -47,33 +47,46 @@ Leave this off when editing untrusted documents."
           (puthash body (org-pretty-math--parse body) org-pretty-math--cache))
       key)))
 
-(defun org-pretty-math--normalize-display (value)
-  "Allow display delimiters on separate lines around a one-line body."
-  (if (and (or (string-prefix-p "\\[" value) (string-prefix-p "$$" value))
-           (string-match-p "\n" value))
-      (concat (substring value 0 2)
-              (string-trim (substring value 2 -2) "[ \t]*\n" "\n[ \t]*")
-              (substring value -2))
-    value))
+(defun org-pretty-math--wrapped-environment ()
+  "Recognize a display split by Org into a paragraph, environment and paragraph."
+  (save-excursion
+    (when (and (looking-at (rx (group (or "\\[" "$$")) (* blank) "\n"))
+               (string-blank-p (buffer-substring-no-properties (line-beginning-position) (point))))
+      (let ((close (if (equal (match-string 1) "$$") "$$" "\\]")))
+        (goto-char (match-end 0))
+        (when (looking-at-p (rx (* blank) "\\begin{"))
+          (let* ((item (org-element-context))
+                 (value (org-element-property :value item)))
+            (when (and (eq (org-element-type item) 'latex-environment)
+                       (= (point) (org-element-property :post-affiliated item))
+                       (<= (length value) 4096)
+                       (string-match-p (rx string-start (* blank) "\\begin{"
+                                           (or "aligned" "split" "gathered" "multlined") "}")
+                                       value))
+              (forward-char (length value))
+              (when (looking-at (rx (* blank) (literal close) (group (* blank)) eol))
+                (list (match-beginning 1) (string-trim value))))))))))
 
 (defun org-pretty-math--fragment (beg)
-  "Return (END BODY) for a complete one-line formula starting at BEG."
+  "Return (END BODY) for a complete math fragment starting at BEG."
   (let* ((item (org-element-context))
          (value (org-element-property :value item)))
     (cond
+     ((eq (org-element-type item) 'paragraph)
+      (org-pretty-math--wrapped-environment))
      ((and (eq (org-element-type item) 'latex-environment)
            (= beg (org-element-property :post-affiliated item)))
       ;; Keep affiliated #+NAME and #+CAPTION outside either representation.
       (let* ((end (+ beg (length (string-trim-right value))))
              (case-fold-search nil)
-             (body (and (<= (length value) 4100)
-                        (string-match
-                         (rx string-start (* blank) "\\begin{" (group "equation" (? "*")) "}"
-                             (group (* anything)) "\\end{" (backref 1) "}" (* space) string-end)
-                         value)
-                        (string-trim (match-string-no-properties 2 value)))))
-        (if (and body (not (string-empty-p body)) (not (string-search "\n" body)))
-            (list end body)
+             (math (and (<= (length value) 4100)
+                        (string-match-p
+                         (rx string-start (* blank) "\\begin{"
+                             (or (seq (or "equation" "align" "gather" "multline") (? "*"))
+                                 "aligned" "split" "gathered" "multlined") "}")
+                         value))))
+        (if math
+            (list end (substring-no-properties value 0 (- end beg)))
           (org-pretty-math--preview-offer beg end)
           nil)))
      ((and (eq (org-element-type item) 'latex-fragment)
@@ -84,24 +97,53 @@ Leave this off when editing untrusted documents."
             (n (if (and (string-prefix-p "$" value)
                         (not (string-prefix-p "$$" value))) 1 2)))
         (when (and (= (- end beg) (length value)) (> (length value) (* 2 n)))
-          (let ((line (and (<= (length value) 4100) (org-pretty-math--normalize-display value))))
-            (if (and line (not (string-match-p "\n" line)))
-                (list end (substring-no-properties line n (- n)))
-              (org-pretty-math--preview-offer beg end)
-              nil))))))))
+          (if (<= (length value) 4100)
+              (list end (substring-no-properties value n (- n)))
+            (org-pretty-math--preview-offer beg end)
+            nil)))))))
+
+(defun org-pretty-math--center-space (half)
+  (propertize " " 'display (list 'space :align-to (list '- 'center (list half)))))
+
+(defun org-pretty-math--layout-rows (ov lines center measure)
+  "Align LINES at their ampersands and keep OV a single editing target."
+  (let* ((widths (mapcar measure lines))
+         (lefts (mapcar (lambda (line)
+                          (when-let* ((i (get-text-property 0 'org-pretty-math-align line)))
+                            (if (zerop i) 0 (funcall measure (substring line 0 i)))))
+                        lines))
+         (left (and (car lefts) (apply #'max lefts)))
+         (half (when left (/ (+ left (apply #'max (cl-mapcar #'- widths lefts))) 2)))
+         parts)
+    ;; Emacs ignores replacing display specs inside a replacement string.
+    ;; Put the alignment spaces in the before-string instead.
+    (while lines
+      (let* ((line (pop lines)) (w (pop widths)) (l (pop lefts))
+             (indent (if left (- left l) 0)))
+        (cond (center
+               (push (org-pretty-math--center-space (if half (- half indent) (/ w 2))) parts))
+              ((> indent 0)
+               (push (propertize " " 'display (list 'space :width (list indent))) parts)))
+        (if lines (progn (push line parts) (push "\n" parts))
+          (overlay-put ov 'display line))))
+    (overlay-put ov 'before-string (apply #'concat (nreverse parts)))))
 
 (defun org-pretty-math--center (ov)
-  "Align OV relative to each window, without padding its display string."
-  ;; `string-pixel-width' uses a buffer without the active profile's fonts.
-  (let* ((faces face-remapping-alist)
-         (half (with-temp-buffer
-                 (setq-local face-remapping-alist faces
-                             display-line-numbers nil line-prefix nil wrap-prefix nil)
-                 (insert (overlay-get ov 'display))
-                 (/ (car (buffer-text-pixel-size nil nil t)) 2))))
-    (overlay-put ov 'before-string
-                 (propertize " " 'display (list 'space :align-to
-                                                 (list '- 'center (list half)))))))
+  "Align OV relative to each window."
+  (let ((faces face-remapping-alist)
+        (center org-pretty-math-center-display))
+    (with-temp-buffer
+      (setq-local face-remapping-alist faces
+                  display-line-numbers nil line-prefix nil wrap-prefix nil)
+      (cl-flet ((measure (text)
+                  (erase-buffer)
+                  (insert text)
+                  (car (buffer-text-pixel-size nil nil t))))
+        (if-let* ((lines (overlay-get ov 'org-pretty-math-lines)))
+            (org-pretty-math--layout-rows ov lines center #'measure)
+          (overlay-put ov 'before-string
+                       (org-pretty-math--center-space
+                        (/ (measure (overlay-get ov 'display)) 2))))))))
 
 (defun org-pretty-math--recenter ()
   "Refresh text alignment and image sizes after a buffer zoom."
@@ -125,12 +167,16 @@ Leave this off when editing untrusted documents."
           (overlay-put ov 'org-pretty-math t)
           (overlay-put ov 'evaporate t)
           (overlay-put ov 'display text)
-          (when (and org-pretty-math-center-display (display-graphic-p)
+          (when (and (display-graphic-p)
                      (save-excursion
                        (goto-char beg)
-                       (and (bolp) (looking-at-p (rx (or "\\[" "$$" (seq (* blank) "\\begin{equation"))))
+                       (skip-chars-backward " \t")
+                       (and (bolp) (looking-at-p (rx (* blank) (or "\\[" "$$" "\\begin{")))
                             (progn (goto-char end) (looking-at-p "[ \t]*$")))))
-            (org-pretty-math--center ov)))
+            (when (eq (caar tree) 'rows)
+              (overlay-put ov 'org-pretty-math-lines (split-string text "\n")))
+            (when (or org-pretty-math-center-display (overlay-get ov 'org-pretty-math-lines))
+              (org-pretty-math--center ov))))
       (org-pretty-math--preview-offer beg end))))
 
 (defun org-pretty-math--schedule ()
@@ -171,12 +217,20 @@ Leave this off when editing untrusted documents."
             ;; A JIT chunk or a newly exposed window can start in a formula
             ;; whose opening delimiter is on the preceding line.
             (unless (or (bobp) (and org-pretty-math-skip-hidden (invisible-p (point))))
-              (let* ((item (org-element-context))
+              (let* ((item (save-excursion
+                             (when (looking-at-p (rx (* blank) (or "\\]" "$$") (* blank) eol))
+                               (forward-line -1))
+                             (org-element-context)))
                      (beg (pcase (org-element-type item)
                             ('latex-environment (org-element-property :post-affiliated item))
                             ('latex-fragment (org-element-property :begin item)))))
-                (when (and beg (<= (point-min) beg) (< beg (point)))
-                  (goto-char beg)))))
+                (when (and beg (<= (point-min) beg) (<= beg (point)))
+                  (goto-char beg)
+                  (when (and (eq (org-element-type item) 'latex-environment)
+                             (not (bobp)))
+                    (forward-line -1)
+                    (unless (looking-at-p (rx (* blank) (or "\\[" "$$") (* blank) eol))
+                      (goto-char beg)))))))
           ;; A complete formula may also extend past the requested end.
           (while (and (< (point) end)
                       (re-search-forward (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
@@ -189,8 +243,9 @@ Leave this off when editing untrusted documents."
                                          (get-char-property beg 'org-pretty-math-hybrid)
                                          (and org-pretty-math-skip-hidden (invisible-p beg))
                                          (and org-pretty-math--current
-                                              (= beg (car org-pretty-math--current))
-                                              (<= beg cursor)
+                                              (<= (car org-pretty-math--current) beg)
+                                              (< beg (cdr org-pretty-math--current))
+                                              (<= (car org-pretty-math--current) cursor)
                                               (< cursor (cdr org-pretty-math--current))))
                                (save-excursion
                                  (goto-char beg)

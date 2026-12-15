@@ -48,7 +48,6 @@
                            (counts (opm-corpus-count body)))
                       (cl-incf commands (car counts))
                       (cl-incf known (cadr counts)))
-                 unless (or (equal (aref entry 0) "env") (string-match-p "\n" body))
                  do (condition-case nil
                         (progn
                           (let ((org-pretty-math--rules builtin))

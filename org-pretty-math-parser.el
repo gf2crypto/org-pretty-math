@@ -96,7 +96,7 @@
       (assoc name org-pretty-math--accents)
       (cl-some (lambda (sizes) (member name sizes)) org-pretty-math--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
-                     "frac" "tfrac" "dfrac"
+                     "frac" "tfrac" "dfrac" "begin" "end" "\\"
                      "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod"
                      "limits" "nolimits" "liminf" "limsup"
                      "big" "Big" "not" "!"))))
@@ -117,12 +117,63 @@
              (and (memq (car right) '(operator literal symbol))
                   (string-match-p (rx string-start alnum) (cadr right)))))))
 
+(defun org-pretty-math--parse-rows (body)
+  "Parse a complete display with at most one alignment point per row.
+Each cell must be self-contained.  Share the outer expansion budget and
+reject the whole display if even one cell cannot be parsed."
+  (when (string-match
+         (rx string-start "\\begin{"
+             (group (or (seq (or "align" "gather" "multline") (? "*"))
+                        "aligned" "split" "gathered" "multlined"))
+             "}" (group (* nonl)) "\\end{" (backref 1) "}" string-end)
+         body)
+    (let* ((name (match-string 1 body))
+           (content (string-trim (match-string 2 body)))
+           (align (and (string-search "&" content)
+                       (member name '("align" "align*" "aligned" "split"))))
+           (lines (split-string (string-remove-suffix "\\\\" content)
+                                (regexp-quote "\\\\") nil "[ \t]+"))
+           rows)
+      (dolist (line lines)
+        ;; Do not mistake an optional row distance or placement for math.
+        (when (or (string-empty-p line) (string-match-p (rx string-start (in "[*")) line))
+          (throw 'unsupported nil))
+        (let* ((cells (split-string line "&" nil "[ \t]+"))
+               (left (and (cdr cells) (car cells)))
+               (right (or (cadr cells) (car cells))))
+          (when (or (cddr cells) (and left (not align)))
+            (throw 'unsupported nil))
+          (let ((lhs (unless (or (null left) (string-empty-p left))
+                       (org-pretty-math--parse-sequence left nil nil)))
+                (rhs (org-pretty-math--parse-sequence right nil nil)))
+            (push (if (and align (null left)) (cons rhs nil) (cons lhs rhs)) rows))))
+      (list (list 'rows (and align t) (nreverse rows))))))
+
 (defun org-pretty-math--parse (body &optional stack parameters)
   "Return a tree for BODY or nil for an unsupported expression.
 STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
   (catch 'unsupported
-    (let ((i 0) (n (length body)) (case-fold-search nil)
+    (when (> (length body) 4096) (throw 'unsupported nil))
+    (let ((case-fold-search nil)
           (org-pretty-math--budget (if stack org-pretty-math--budget (list 8192))))
+      ;; A physical line break in math is whitespace, including after a
+      ;; control word.  Never join paragraphs or discard TeX comments.
+      (when (string-search "\n" body)
+        (when (string-match-p (rx "\n" (* blank) "\n") body) (throw 'unsupported nil))
+        (setq body (replace-regexp-in-string (rx "\n" (* blank)) " " body)))
+      (when (and (null stack) (string-match-p (rx string-start (* blank) "\\begin{") body))
+        (setq body (string-trim body))
+        (when (string-match (rx string-start "\\begin{" (group "equation" (? "*")) "}"
+                                (group (* nonl)) "\\end{" (backref 1) "}" string-end) body)
+          (setq body (string-trim (match-string 2 body)))))
+      (if (and (null stack) (string-prefix-p "\\begin{" body))
+          (org-pretty-math--parse-rows body)
+        (org-pretty-math--parse-sequence body stack parameters)))))
+
+(defun org-pretty-math--parse-sequence (body stack parameters)
+  "Parse a single sequence of math atoms in BODY."
+  (let ((i 0) (n (length body)))
+    (save-match-data
       (cl-labels
           ((fail () (throw 'unsupported nil))
            (peek () (and (< i n) (aref body i)))
@@ -321,9 +372,9 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (when pairs (fail))
                (when grouped (unless (eq (take) grouped) (fail)))
                (or (nreverse nodes) (fail)))))
-        (when (<= n 4096)
-          (let ((tree (sequence-of 0 nil)))
-            (and (= i n) tree)))))))
+        (let ((tree (sequence-of 0 nil)))
+          (unless (= i n) (fail))
+          tree)))))
 
 (provide 'org-pretty-math-parser)
 ;;; org-pretty-math-parser.el ends here
