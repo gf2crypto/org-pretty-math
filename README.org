@@ -4,9 +4,73 @@
 в формулу виден исходный LaTeX. Выйдите за закрывающий разделитель,
 чтобы увидеть результат правки. Содержимое файла остаётся прежним.
 
-* Пробный запуск
+* Быстрый старт
 
-Из корня репозитория запустите отдельный Emacs с демонстрационным файлом.
+** Подключение через use-package
+
+В Emacs 30 и новее скопируйте [[file:examples/quickstart.el][этот блок]] в свой =init.el= и перезапустите
+Emacs. Для первой загрузки нужны Git и доступ к репозиторию на GitHub.
+Начать можно без LaTeX, дополнительных шрифтов и сторонних пакетов Org.
+
+#+begin_src emacs-lisp :eval never
+(use-package org-pretty-math
+  :ensure nil
+  :vc (:url "https://github.com/gf2crypto/org-pretty-math.git" :rev :newest)
+  :hook (org-mode . org-pretty-math-mode)
+  :config
+  (require 'org-pretty-math-typography)
+  (require 'org-pretty-math-appearance))
+#+end_src
+
+** Если у вас Emacs 29 или локальная копия пакета
+
+Минимальные версии для локального подключения — Emacs 29.1 и Org 9.6.
+Если копии ещё нет, получите её из терминала.
+
+#+begin_src sh
+git clone https://github.com/gf2crypto/org-pretty-math.git ~/src/org-pretty-math
+#+end_src
+
+В блоке выше замените строку с =:vc= на =:load-path "~/src/org-pretty-math/"=.
+Если репозиторий уже есть, укажите путь к каталогу, где лежит
+=org-pretty-math.el=. Сохраните =init.el= и перезапустите Emacs.
+
+** Первая формула
+
+Откройте новый файл =test.org= и вставьте две строки.
+
+#+begin_example
+Пусть \(\alpha_i \in [0,1]\).
+Тогда \(\alpha_i^2 \le 1\).
+#+end_example
+
+Переведите курсор на пустую строку. В первой формуле появятся «α» и «∈»,
+во второй — знак «≤» и степень. Вернитесь внутрь первой формулы,
+замените =\alpha= на =\beta= и выйдите из неё. Теперь вы увидите «β».
+Отмените правку. При копировании формулы получите её исходный текст.
+
+Этот вариант включает Pretty в каждом новом буфере Org и сохраняет
+обычные шрифты и тему Emacs. Если вы выполнили блок в уже запущенном
+Emacs, включите =M-x org-pretty-math-mode= в ранее открытом файле.
+Та же команда отключает отображение формул, когда оно уже включено.
+
+| Что попробовать | Что выполнить в буфере Org |
+|-----------------+---------------------------|
+| Сравнить шрифты | =M-x org-pretty-math-select-profile=, затем =paper= или =book= |
+| Вернуться к прежним шрифтам | =M-x org-pretty-math-select-profile=, затем =minimal= |
+| Прочитать текст сплошными абзацами | =M-x org-pretty-math-toggle-reading=, повторный вызов вернёт прежний вид |
+| Оформить теоремы и определения | =M-x org-pretty-math-appearance-mode= |
+| Посмотреть исходный LaTeX всех формул | =M-x org-pretty-math-set-display=, затем =source=. Для возврата выберите =pretty= |
+
+Если часть формул осталась в виде LaTeX, проверьте, где стоит курсор.
+Pretty также оставляет исходник, когда не может показать всю формулу.
+Для собственных команд можно [[*Обозначения][добавить правила]]. Для сложных выражений
+в доверенных документах можно [[*Предпросмотр сложных формул][включить Hybrid]].
+
+* Демонстрация без изменения init.el
+
+Из корня локальной копии репозитория запустите отдельный Emacs
+с демонстрационным файлом и примерами пользовательских обозначений.
 
 #+begin_src sh
 emacs -Q -l "$PWD/examples/configuration.el"
@@ -47,7 +111,58 @@ Pretty показывает исходник всей формулы, а Hybrid 
    =org-pretty-math-appearance-mode= и =org-pretty-math-typography-mode=.
    При закрытии демонстрационного файла сохранять правки не требуется.
 
-* Подключение к существующей конфигурации
+* Настройки для новых файлов Org
+
+Если вы хотите сразу видеть текст в оформлении Paper, линейные дроби
+и подписи к теоремам, используйте этот блок вместо быстрого старта.
+Для локальной копии замените строку с =:vc= так же, как в первом примере.
+
+#+begin_src emacs-lisp :eval never
+(use-package org-pretty-math
+  :ensure nil
+  :vc (:url "https://github.com/gf2crypto/org-pretty-math.git" :rev :newest)
+  :demand t
+  :custom
+  (org-pretty-math-fraction-style 'linear)
+  (org-pretty-math-light-profiles '(paper book))
+  :config
+  (require 'org-pretty-math-typography)
+  (require 'org-pretty-math-appearance)
+  (defun my/org-math ()
+    (org-pretty-math-set-display 'pretty)
+    (org-pretty-math-select-profile 'paper)
+    (org-pretty-math-appearance-mode 1))
+  (add-hook 'org-mode-hook #'my/org-math 90))
+#+end_src
+
+Здесь =my/org-math= определена прямо в вашей конфигурации.
+Чтобы изменить оформление, замените ='paper= на ='book=, ='reading=,
+='classic= или ='minimal=. Чтобы вернуть компактные дроби, замените
+='linear= на ='compact=. Режим отображения формул, шрифты и набор
+математических обозначений выбираются независимо друг от друга.
+
+** Что подключает examples/init.el
+
+[[file:examples/init.el][examples/init.el]] — отдельный вариант настройки для работы с
+[[file:org-pretty-math-user.el][обозначениями автора]]. Оба примера выше обходятся без этих файлов.
+Если вы хотите повторить авторскую настройку, загрузите этот файл
+вместо блока =use-package=. Укажите путь к своей копии репозитория.
+*Этот вариант по умолчанию запускает LaTeX в режиме Hybrid. Используйте
+его только для доверенных документов.*
+
+#+begin_src emacs-lisp :eval never
+(load (expand-file-name "~/src/org-pretty-math/examples/init.el"))
+#+end_src
+
+Файл загружает правила из =org-pretty-math-user.el= и добавляет
+=my/org-pretty-math-setup= в =org-mode-hook=. Этот обработчик выбирает
+режим =org-pretty-math-default-display= (по умолчанию =hybrid=),
+применяет =org-pretty-math-default-profile= (по умолчанию =minimal=),
+если профиль ещё не выбран, и включает оформление блоков. В уже открытом
+буфере вызовите =M-x my/org-pretty-math-setup=. Переменные с префиксом
+=org-pretty-math-default-= относятся именно к этому примеру подключения.
+
+* Предпросмотр сложных формул
 
 *Включайте Hybrid только для документов, которым доверяете.* Режим
 автоматически запускает LaTeX с преамбулой документа. Это относится
@@ -55,48 +170,9 @@ Pretty показывает исходник всей формулы, а Hybrid 
 =-no-shell-escape= ограничивает запуск внешних команд, но TeX сохраняет
 доступ к файлам.
 
-Для новых Org-буферов готов [[file:examples/init.el][examples/init.el]]. При таком расположении
-репозитория достаточно загрузить его после основной настройки Org.
-
-#+begin_src emacs-lisp :eval never
-(load (expand-file-name "~/git-projects/org-pretty-math/examples/init.el"))
-#+end_src
-
-По умолчанию =examples/init.el= включает Hybrid, профиль Minimal
-и компактные дроби. Для математических блоков включаются подписи
-и боковые линии. Тема и настройки Olivetti остаются прежними.
-
-Если вы используете =use-package=, подключить тот же файл и задать
-начальные настройки можно одним блоком. Например, чтобы открывать
-документы без запуска LaTeX, замените ='hybrid= на ='pretty=.
-
-#+begin_src emacs-lisp :eval never
-(use-package org-pretty-math
-  :ensure nil
-  :load-path "~/git-projects/org-pretty-math/"
-  :demand t
-  :custom
-  (org-pretty-math-default-display 'hybrid)  ; hybrid, pretty, source
-  (org-pretty-math-default-profile 'minimal) ; minimal, classic, paper, book, reading
-  (org-pretty-math-light-profiles '(paper book))
-  (org-pretty-math-fraction-style 'compact)  ; compact, linear, nil
-  :config
-  (load (expand-file-name "examples/init.el"
-                          (file-name-directory (locate-library "org-pretty-math")))))
-#+end_src
-
-В уже открытом Org-буфере команда =M-x my/org-pretty-math-setup=
-восстанавливает режим отображения по умолчанию и сохраняет выбранное
-оформление. Чтобы отключить автозапуск, удалите обработчик через
-=(remove-hook 'org-mode-hook #'my/org-pretty-math-setup)=.
-
-Если нужен только математический модуль, достаточно добавить каталог
-репозитория в =load-path=, выполнить =(require 'org-pretty-math)=
-и включить =M-x org-pretty-math-mode= в нужном буфере. Без =examples/init.el=
-режим начинает работу в Pretty, а персональные обозначения подключаются
-отдельно.
-
-* Предпросмотр сложных формул
+В текущем буфере выполните =M-x org-pretty-math-set-display= и выберите
+=hybrid=. Если все ваши документы доверенные, в функции =my/org-math=
+можно заменить ='pretty= на ='hybrid=.
 
 В Hybrid Emacs показывает простые формулы символами. Если пакет не
 распознал команду, не разобрал выражение или не смог показать нужный
@@ -212,9 +288,9 @@ Emacs вариантам =compact=, =linear= и =latex= соответствую
 над знаком равенства Hybrid использует LaTeX. У сумм, интегралов
 и пределов с =\limits= оба индекса помещаются справа от оператора.
 
-В примере загружается [[file:org-pretty-math-user.el][пользовательская конфигурация]]. Сам пакет её
-не загружает. Для своего набора правил сохраните отдельный файл Emacs
-Lisp и выберите его через =M-x org-pretty-math-reload-commands=.
+В быстром старте действуют встроенные правила. Чтобы добавить собственные,
+сохраните, например, следующий код в =~/.emacs.d/my-math.el= и выберите
+этот файл через =M-x org-pretty-math-reload-commands=.
 Загружайте только доверенные файлы. Новая загрузка заменяет набор
 правил из файла. Команды, добавленные интерактивно, сохраняются на
 время сеанса и имеют приоритет на своём уровне.
@@ -225,12 +301,18 @@ Lisp и выберите его через =M-x org-pretty-math-reload-commands=
 (org-pretty-math-register-macro "\\vect" 1 "\\symbfit{#1}" 'coding-slides "v")
 #+end_src
 
+Для автоматической загрузки правил вставьте в секцию =:config= после
+=(require 'org-pretty-math-typography)= вызов
+=(org-pretty-math-reload-commands "~/.emacs.d/my-math.el")=.
+
 Второе правило оформляет аргумент команды =\vect{x}= жирным курсивом.
 В профиле =coding-slides= действует третье правило. Для =\vect[x]=
 оно использует x, для =\vect= без аргумента — v. Команда
 =M-x org-pretty-math-select-preamble= выбирает профиль текущего буфера.
-Доступны также =book=, =article=, =crypto-slides= и =default= для общих правил.
-Явно выбирайте профиль, если число аргументов зависит от преамбулы.
+Выберите =default= для возврата к общим правилам. Список зависит от
+загруженного файла. В [[file:org-pretty-math-user.el][обозначениях автора]] также есть =book=, =article=
+и =crypto-slides=. Например, выбор =book= здесь меняет обозначения,
+а выбор =book= через =M-x org-pretty-math-select-profile= меняет шрифты.
 
 - =org-pretty-math-list-commands= и =org-pretty-math-describe-command=
   показывают правила, добавленные пользователем.
@@ -256,7 +338,7 @@ Lisp и выберите его через =M-x org-pretty-math-reload-commands=
 
 Команда =M-x org-pretty-math-select-profile= переключает оформление
 текущего буфера. Например, чтобы читать статью в Hybrid со шрифтами
-Paper, откройте =d-codes.org= и выберите =paper=. Для возврата к привычным
+Paper, откройте [[file:examples/schur-square.org][пример с квадратом Шура]] и выберите =paper=. Для возврата к привычным
 шрифтам выберите =minimal=. Все встроенные профили сохраняют
 режим отображения формул. Команда =M-x org-pretty-math-preview-typography=
 открывает демонстрационный файл с текущим оформлением. При отдельном
@@ -283,8 +365,8 @@ Paper, откройте =d-codes.org= и выберите =paper=. Для воз
 
 Reading скрывает номера строк, звёздочки заголовков, теги и служебные
 директивы. На строке с курсором разметка снова видна. Чтобы открывать
-новые документы в этом профиле, в разделе =:custom= приведённого выше
-примера укажите =(org-pretty-math-default-profile 'reading)=.
+новые документы в этом профиле, в [[*Настройки для новых файлов Org][функции my/org-math]] замените
+='paper= на ='reading=.
 
 В Minimal, Classic и Paper размер основного текста задаёт шрифт =default=
 текущего фрейма Emacs. В Book текст на 12 % крупнее, в Reading — на 15 %. Чтобы увеличить
@@ -326,11 +408,19 @@ Victor Mono. Поэтому в Classic кегль математических �
 или =org-pretty-math-decrease-font-size=. Команда
 =org-pretty-math-reset-typography= снимает локальное оформление.
 
-Создайте копию настроек командой =org-pretty-math-create-profile=.
-С префиксом =C-u= в неё также войдут режим отображения и профиль
-преамбулы. Команда =org-pretty-math-edit-profile= принимает список
-свойств. Сохраните результат через =org-pretty-math-save-profile=
-и восстановите через =org-pretty-math-load-profile=. Файл хранит данные.
+** Как создать свой профиль и изменить существующий
+
+1. Выполните =M-x org-pretty-math-select-profile= и выберите =book=.
+2. Вызовите =M-x org-pretty-math-create-profile= и введите =my-book=.
+   Emacs сразу переключится на копию. С префиксом =C-u= в неё также
+   войдут режим отображения формул и профиль обозначений.
+3. Вызовите =M-x org-pretty-math-edit-profile=. В минибуфере измените
+   в предложенном списке =:text-height 1.12= на =:text-height 1.18=
+   и нажмите =RET=. Если пропустить шаг 2, изменится сам =book=.
+4. Настройки действуют до конца сеанса. Чтобы сохранить их в файле,
+   выполните =M-x org-pretty-math-save-profile= и выберите =my-book.opm=.
+   В следующем сеансе =M-x org-pretty-math-load-profile= прочитает
+   этот файл и применит профиль в текущем буфере.
 
 В параметрах =:text-height= и =:code-height= дробное число задаёт множитель,
 а целое — размер в десятых долях пункта. Например, =:text-height 1.1=
@@ -338,15 +428,37 @@ Victor Mono. Поэтому в Classic кегль математических �
 =:text-height 180= задаёт 18 пт. Чтобы увеличить все формулы на 5 %,
 укажите в профиле =:math-scale 1.05=.
 
+Чтобы профиль создавался при каждом запуске, можно описать его в
+=init.el=. Вставьте этот код в секцию =:config= после загрузки модулей
+пакета, перед определением =my/org-math=.
+
 #+begin_src emacs-lisp :eval never
-(require 'org-pretty-math-typography)
-(org-pretty-math-define-profile
- 'my-reading :text-font "STIX Two Text" :text-height 180
- :math-font "STIX Two Math" :math-scale 1.05
- :script-scale 0.8 :script-minimum 0.65 :line-spacing 0.15
- :faces '((org-level-1 :weight bold) (org-tag :inherit shadow)))
-(org-pretty-math-select-profile 'my-reading)
+(apply #'org-pretty-math-define-profile 'my-book
+       (org-combine-plists
+        (alist-get 'book org-pretty-math-profiles)
+        '(:text-height 1.18 :body-width 68 :line-spacing 0.20 :math-scale 1.05)))
+(add-to-list 'org-pretty-math-light-profiles 'my-book)
 #+end_src
+
+Замените ='paper= на ='my-book= в функции =my/org-math=, чтобы сразу
+применять его в новых буферах. Последняя строка включает для копии
+белый фон в тёмной теме. Эта настройка зависит от имени профиля.
+
+Чтобы изменить существующий Paper, оставив его шрифты и остальные
+параметры, используйте тот же приём с именем =paper=.
+
+#+begin_src emacs-lisp :eval never
+(apply #'org-pretty-math-define-profile 'paper
+       (org-combine-plists
+        (alist-get 'paper org-pretty-math-profiles)
+        '(:body-width 78 :line-spacing 0.18)))
+#+end_src
+
+=org-pretty-math-define-profile= заменяет определение целиком.
+=org-combine-plists= копирует исходные настройки и меняет только
+перечисленные свойства. Посмотреть все определения можно через
+=C-h v org-pretty-math-profiles RET=. В открытом буфере повторно
+выберите профиль, чтобы применить новое определение.
 
 ** Белая страница в тёмной теме
 
@@ -388,6 +500,8 @@ Victor Mono. Поэтому в Classic кегль математических �
 * Оформление Org
 
 Откройте [[file:examples/schur-square.org][пример с квадратом Шура]] и выберите профиль =paper=.
+Если вы использовали быстрый старт, включите
+=M-x org-pretty-math-appearance-mode=.
 Вместо =#+begin_definition= и =#+begin_theorem= появятся подписи
 «Definition.» и «Theorem.». Слева вдоль каждого блока проходит линия
 в цвет подписи. Переведите курсор на подпись или на пустую строку
