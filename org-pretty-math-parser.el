@@ -81,6 +81,20 @@
 
 (defvar org-pretty-math--budget nil)
 
+(defun org-pretty-math--operator-space-p (left right)
+  "Check the adjacent atoms of LEFT and RIGHT through expanded macros."
+  ;; Keep the groups intact for scripts and rendering.  Only their edges
+  ;; determine spacing, as in \rank\matr{G} or \dim\code{C}.
+  (while (eq (car left) 'group)
+    (setq left (car (last (nth 2 left)))))
+  (when (eq (car left) 'operator)
+    (while (eq (car right) 'group)
+      (setq right (car (nth 2 right))))
+    (and (not (string-match-p (rx space string-end) (cadr left)))
+         (or (memq (car right) '(variable alphabet))
+             (and (memq (car right) '(operator literal symbol))
+                  (string-match-p (rx string-start alnum) (cadr right)))))))
+
 (defun org-pretty-math--fraction-term-p (nodes)
   "Accept a single letter or a short unsigned integer, without scripts."
   (or (and (null (cdr nodes))
@@ -102,12 +116,15 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
           ((fail () (throw 'unsupported nil))
            (peek () (and (< i n) (aref body i)))
            (take () (prog1 (or (peek) (fail)) (cl-incf i)))
-           ;; Linear notation has no inter-atom glue to subtract for \!.
+           ;; An explicit \! suppresses the automatic operator space.
            (space ()
-             (while (cond ((memq (peek) '(?\s ?\t)) (take))
-                          ((and (eq (peek) ?\\) (< (1+ i) n)
-                                (= (aref body (1+ i)) ?!))
-                           (cl-incf i 2)))))
+             (let (tight)
+               (while (cond ((memq (peek) '(?\s ?\t)) (take))
+                            ((and (eq (peek) ?\\) (< (1+ i) n)
+                                  (= (aref body (1+ i)) ?!))
+                             (cl-incf i 2)
+                             (setq tight t))))
+               tight))
            (letter (c) (and c (or (<= ?A c ?Z) (<= ?a c ?z))))
            (argument (depth)
              (space)
@@ -250,7 +267,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      (t (list 'literal (string c))))))
            (sequence-of (depth grouped)
              (when (> depth 24) (fail))
-             (let (nodes scripts pairs)
+             (let (nodes scripts pairs tight)
                (space)
                ;; The legacy font switch is scoped to a braced text label.
                (when (and (eq grouped ?}) (eq (peek) ?\\)
@@ -280,12 +297,11 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                 (pop pairs))
                                (t (fail)))
                          (setq next (list 'symbol char))))
-                     (when (and (eq (caar nodes) 'operator)
-                                (or (memq (car next) '(variable operator alphabet))
-                                    (string-match-p "^[0-9]" (cadr next))))
+                     (when (and (not tight)
+                                (org-pretty-math--operator-space-p (car nodes) next))
                        (push '(literal " ") nodes))
                      (push next nodes))))
-                 (space)
+                 (setq tight (space))
                  ;; Keep both scripts, placing them beside the operator.
                  (when (and (eq (peek) ?\\)
                             (or (eq (caar nodes) 'operator)
@@ -295,7 +311,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                                                      (group (or string-end (not (in "a-zA-Z")))))
                                                  body i)))
                    (setq i (match-beginning 1))
-                   (space)))
+                   (setq tight (space))))
                (when pairs (fail))
                (when grouped (unless (eq (take) grouped) (fail)))
                (or (nreverse nodes) (fail)))))
