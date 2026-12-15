@@ -24,7 +24,7 @@
     ("longleftarrow" . "⟵") ("Longleftarrow" . "⟸")
     ("longleftrightarrow" . "⟷") ("Longleftrightarrow" . "⟺")
     ("preceq" . "⪯") ("succeq" . "⪰") ("gtrsim" . "≳") ("lesssim" . "≲")
-    ("%" . "%")
+    ("%" . "%") ("$" . "$")
     ("iff" . "⟺") ("varkappa" . "ϰ") ("chi" . "χ") ("nmid" . "∤")
     ("prec" . "≺") ("preccurlyeq" . "≼") ("subsetneq" . "⊊") ("ni" . "∋")
     ("wedge" . "∧") ("bigwedge" . "⋀") ("vee" . "∨") ("colon" . ":")
@@ -98,7 +98,7 @@
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
                      "frac" "tfrac" "dfrac" "sfrac" "begin" "end" "\\" "hline" "cline" "multicolumn"
                      "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod" "alert"
-                     "limits" "nolimits" "liminf" "limsup"
+                     "limits" "nolimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "not" "!"))))
 
 (defvar org-pretty-math--budget nil)
@@ -454,6 +454,16 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                 (symbol (list 'symbol symbol))
                 ;; Cryptocode's sampling relation is one atom, including the dollar.
                 ((equal name "sample") '(sample "←$"))
+                ((member name '("xrightarrow" "xleftarrow"))
+                 (space)
+                 (let ((below (when (eq (peek) ?\[)
+                                (take) (sequence-of (1+ depth) ?\] t))))
+                   (space)
+                   (unless (eq (take) ?{) (fail))
+                   ;; Either label may be empty, but the upper group is required.
+                   (unless stack (setq has-grid t))
+                   (list 'arrow (if (equal name "xrightarrow") "→" "←")
+                         (sequence-of (1+ depth) ?} t) below)))
                 ((member name '("mod" "bmod")) (list 'operator " mod"))
                 ((member name '("liminf" "limsup"))
                  (list 'operator (concat "lim " (substring name 3))))
@@ -553,7 +563,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                      ((memq c '(?} ?^ ?_ ?& ?# ?$ ?% ?~ ?\n ?\r)) (fail))
                      ((letter c) (list 'variable (string c)))
                      (t (list 'literal (string c))))))
-           (sequence-of (depth grouped)
+           (sequence-of (depth grouped &optional allow-empty)
              (when (> depth 24) (fail))
              (let (nodes scripts pairs tight)
                (space)
@@ -610,7 +620,7 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                (when pairs (fail))
                (unless (eq grouped 'cell)
                  (when grouped (unless (eq (take) grouped) (fail)))
-                 (unless nodes (fail)))
+                 (unless (or nodes allow-empty) (fail)))
                (nreverse nodes))))
         (let ((tree (sequence-of 0 nil)))
           (unless (= i n) (fail))

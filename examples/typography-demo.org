@@ -47,6 +47,16 @@
 Сравните \(\sfrac12\), \(\sfrac{a}{b}\), \(N^{\sfrac14}\),
 \(\sfrac{a+b}{c+d}\) и \(\frac{1}{N^{\sfrac14}}\).
 
+** Стрелки с подписями
+
+Сравните \(X_n\xrightarrow{\Pr}X\) с записью на отдельной строке.
+
+\[ X_n \xrightarrow[n\to\infty]{\Pr} X \]
+
+\[ A \xleftarrow{f_i} B \xrightarrow{\text{кодирование}} C \]
+
+\[ a_n \xrightarrow[n\to\infty]{} 0 \]
+
 ** Многострочные формулы
 
 В числителе этой дроби перенос строки виден только при редактировании.

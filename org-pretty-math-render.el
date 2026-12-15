@@ -227,6 +227,14 @@ meets at an alignment point.  Missing trailing cells take no space."
          (let (run parts)
            (while seq
              (cond
+              ((and (not inline) (eq (caar seq) 'arrow))
+               (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+               (pcase-let ((`(arrow ,head ,above ,below) (pop seq)))
+                 (push (list 'arrow head
+                             (and above (funcall draw above nil t))
+                             (and below (funcall draw below nil t))
+                             org-pretty-math-scale org-pretty-math-relation-space)
+                       parts)))
               ((eq (caar seq) 'scale)
                (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
                (let* ((node (pop seq))
@@ -415,16 +423,45 @@ Measure single cells first, then widen spans that need more room."
                    (emit i (pop rest) nil (when (> pt 0) pt))))))
       (cons (+ (cl-reduce #'+ widths) (cl-reduce #'+ slots)) (nreverse lines)))))
 
+(defun org-pretty-math--arrow-box (part measure)
+  "Center each label of PART over the same shaft, using MEASURE for widths."
+  (pcase-let* ((`(arrow ,head ,above ,below ,scale ,gap) part)
+               (face (list (list :height (float scale)) 'fixed-pitch 'org-pretty-math-symbol-face))
+               (stroke (propertize "─" 'face face))
+               (unit (max 1 (funcall measure stroke)))
+               (width (max (if above (funcall measure above) 0)
+                           (if below (funcall measure below) 0)))
+               (shaft (make-string (max 2 (1+ (ceiling width unit))) ?─))
+               ;; The line glyph fills its entire cell, even in a profile
+               ;; with no extra relation spacing.
+               (margin (if (string-empty-p gap) " " gap))
+               (arrow (propertize (if (equal head "→") (concat margin shaft head margin)
+                                    (concat margin head shaft margin)) 'face face))
+               (total (funcall measure arrow)))
+    ;; Reserve both rows so adjacent atoms always meet the shaft.
+    (cons total
+          (mapcar (lambda (text)
+                    (when text (list (cons (/ (- total (funcall measure text)) 2) text))))
+                  (list above arrow below)))))
+
 (defun org-pretty-math--grid-layout (model measure unit)
   "Lay out MODEL using MEASURE in character columns or pixels of size UNIT."
   (cl-labels
-      ((sequence-box (parts scale)
+      ((visible-rows (box)
+         ;; A one-sided arrow reserves the opposite row only until the
+         ;; adjacent boxes have been aligned to its shaft.
+         (let ((rows (cdr box)))
+           (when (null (car rows)) (pop rows))
+           (if (car (last rows)) rows (butlast rows))))
+       (sequence-box (parts scale)
          (let (boxes height)
            (dolist (part parts)
              (push (cons 0
                          (cond
                           ((stringp part)
                            (list (funcall measure part) (list (cons 0 part))))
+                          ((eq (car part) 'arrow)
+                           (org-pretty-math--arrow-box part measure))
                           ((eq (car part) 'index)
                            ;; An index belongs to the whole matrix, at its
                            ;; upper or lower right corner.
@@ -452,7 +489,7 @@ Measure single cells first, then widen spans that need more room."
                                                 (if (eq style 'gather) 'matrix style))))
                                   (cons (car columns)
                                         (cl-loop for row in (cdr columns)
-                                                 append (cdr (org-pretty-math--box-row row)))))))
+                                                 append (visible-rows (org-pretty-math--box-row row)))))))
                       (body (cdr layout))
                       ;; Two branches still need the middle of a curly brace.
                       (lines (if (and (length= body 2) (member (car fences) '("{" "{}")))
@@ -473,7 +510,7 @@ Measure single cells first, then widen spans that need more room."
     (let ((box (sequence-box model 1.0)))
       ;; The overlay renderer uses distances from the preceding glyph.
       (cons (car box)
-            (cl-loop for row in (cdr box) collect
+            (cl-loop for row in (visible-rows box) collect
                      (cl-loop with x = 0 for (start . text) in row
                               collect (cons (- start x) text)
                               do (setq x (+ start (funcall measure text)))))))))
@@ -487,16 +524,17 @@ Measure single cells first, then widen spans that need more room."
                                        row ""))
                           (cdr layout) "\n")))
     (when (string-blank-p text) (throw 'unsupported nil))
-    ;; Array rules are generated during layout, after the leaf glyph checks.
+    ;; Rules and arrows are generated during layout, after the leaf glyph checks.
     (when (and (or graphical (not noninteractive))
-               (cl-some (lambda (c) (and (<= #x2500 c #x257F) (not (char-displayable-p c)))) text))
+               (cl-some (lambda (c) (and (or (<= #x2500 c #x257F) (memq c '(?→ ?←)))
+                                         (not (char-displayable-p c)))) text))
       (throw 'unsupported nil))
     (when graphical (put-text-property 0 1 'org-pretty-math-grid model text))
     text))
 
 (defun org-pretty-math--render (tree &optional graphical inline)
   "Render TREE with raised scripts when GRAPHICAL.
-Use compact matrices when INLINE."
+Use compact matrices and labelled arrows when INLINE."
   (catch 'unsupported
     (let ((remaining 8192) in-fraction)
      (cl-labels
@@ -529,8 +567,8 @@ Use compact matrices when INLINE."
                     ('grid-expression
                      (org-pretty-math--grid-text
                       (org-pretty-math--grid-model children
-                       (lambda (seq &optional adjacent)
-                         (draw seq depth offset nil (not adjacent)))
+                       (lambda (seq &optional adjacent label)
+                         (draw seq (if label (1+ depth) depth) offset nil (not adjacent)))
                        inline)
                       graphical))
                     ('grid (throw 'unsupported nil))
@@ -542,6 +580,16 @@ Use compact matrices when INLINE."
                                         row))
                               children)
                       value graphical))
+                    ('arrow
+                     ;; Inside a paragraph or a script, keep the arrow on one line.
+                     (let ((gap org-pretty-math-relation-space))
+                       (concat gap
+                               (draw (list (list 'symbol (if (equal value "→") "⟶" "⟵")))
+                                     depth offset nil)
+                               (when children (draw (list (list 'script ?^ children)) depth offset nil))
+                               (when (nth 3 node)
+                                 (draw (list (list 'script ?_ (nth 3 node))) depth offset nil))
+                               gap)))
                     ('sample
                      ;; Keep the two glyphs together.  Only the dollar is
                      ;; raised, and the relation spacing surrounds the pair.

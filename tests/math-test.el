@@ -343,6 +343,42 @@
                  "\\begin{align*}x&=\\begin{matrix}a&\\bad\\end{matrix}\\end{align*}"))
     (should-not (opm-test-draw bad))))
 
+(ert-deftest opm-labelled-arrows ()
+  (dolist (name '("xleftarrow" "xrightarrow"))
+    (should (org-pretty-math--known-p name)))
+  (should (equal (opm-test-draw "A\\xrightarrow{f}B") "   f\nA ──→ B"))
+  (should (equal (opm-test-draw "A\\xleftarrow[]{\\$}B") "   $\nA ←── B"))
+  (should (equal (opm-test-draw "X\\xleftarrow[n\\to\\infty]{\\Pr}Y")
+                 "   Pr\nX ←──── Y\n   n→∞"))
+  (should (equal (opm-test-draw "x\\xrightarrow[abc]{}y") "x ────→ y\n   abc"))
+  (should (equal (opm-test-draw "x\\xleftarrow{}y") "x ←── y"))
+  (should (equal (opm-test-draw
+                  "\\begin{align*}x&\\xrightarrow{g}y\\\\a&\\xleftarrow{f}b\\end{align*}")
+                 "   g\nx ──→ y\n   f\na ←── b"))
+  (dolist (bad '("\\xrightarrow" "\\xleftarrow[n]" "\\xrightarrow[g{f}"
+                 "\\xleftarrow{f" "x\\xrightarrow[\\unknown]{g}y" "\\xleftarrow{\\bad}"
+                 "\\xrightarrow{f_}" "\\xrightarrow{$}" "\\frac{}{1}"))
+    (should-not (opm-test-draw bad)))
+  (cl-letf (((symbol-function 'char-displayable-p) (lambda (ch) (/= ch ?─))))
+    (should-not (opm-test-draw "A\\xrightarrow{f}B" t))))
+
+(ert-deftest opm-inline-arrow-labels ()
+  (let* ((body "X\\xrightarrow[n\\to\\infty]{\\Pr}Y")
+         (tree (org-pretty-math--parse body)))
+    (should (equal (org-pretty-math--render tree nil t) "X⟶^{Pr}_{n→∞}Y"))
+    (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
+      (let ((text (org-pretty-math--render tree t t)))
+        (should (equal text "X⟶Prn→∞Y"))
+        (should (equal (get-text-property 2 'display text) '(raise 0.4)))
+        (should (equal (get-text-property 4 'display text) '(raise -0.22)))
+        (should-not (get-text-property 7 'display text)))))
+  (with-temp-buffer
+    (org-mode)
+    (insert "A \\(a\\xleftarrow{\\$}b\\) B \\[x\\xrightarrow{f_i}y\\] C.")
+    (org-pretty-math-mode 1)
+    (jit-lock-fontify-now)
+    (should (equal (opm-test-strings) '("a⟵^{$}b" "x⟶^{f_{i}}y")))))
+
 (ert-deftest opm-inline-matrix-keeps-paragraph ()
   (with-temp-buffer
     (org-mode)

@@ -177,6 +177,14 @@ Leave this off when editing untrusted documents."
       (when (and (overlay-get ov 'org-pretty-math) (overlay-get ov 'before-string))
         (org-pretty-math--center ov)))))
 
+(defun org-pretty-math--standalone-p (beg end)
+  "Whether BEG to END is a display formula on its own lines."
+  (save-excursion
+    (goto-char beg)
+    (skip-chars-backward " \t")
+    (and (bolp) (looking-at-p (rx (* blank) (or "\\[" "$$" "\\begin{")))
+         (progn (goto-char end) (looking-at-p "[ \t]*$")))))
+
 (defun org-pretty-math--show (beg end body)
   (unless (or (invisible-p beg)
               (cl-some (lambda (ov) (overlay-get ov 'display))
@@ -185,20 +193,13 @@ Leave this off when editing untrusted documents."
               (text (org-pretty-math--render
                      tree (display-graphic-p)
                      (and (eq (caar tree) 'grid-expression)
-                          (save-excursion
-                            (goto-char beg)
-                            (looking-at-p (rx (or "\\(" (seq "$" (not "$")))))))))
+                          (not (org-pretty-math--standalone-p beg end)))))
               ((not (string-empty-p text))))
         (let ((ov (make-overlay beg end nil t nil)))
           (overlay-put ov 'org-pretty-math t)
           (overlay-put ov 'evaporate t)
           (overlay-put ov 'display text)
-          (when (and (display-graphic-p)
-                     (save-excursion
-                       (goto-char beg)
-                       (skip-chars-backward " \t")
-                       (and (bolp) (looking-at-p (rx (* blank) (or "\\[" "$$" "\\begin{")))
-                            (progn (goto-char end) (looking-at-p "[ \t]*$")))))
+          (when (and (display-graphic-p) (org-pretty-math--standalone-p beg end))
             (when (memq (caar tree) '(rows grid-expression))
               (overlay-put ov 'org-pretty-math-lines (split-string text "\n")))
             (when (or org-pretty-math-center-display (overlay-get ov 'org-pretty-math-lines))
