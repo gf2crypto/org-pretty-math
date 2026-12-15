@@ -217,5 +217,84 @@
     (org-pretty-math-scan-preamble)
     (should (equal (org-pretty-math--unknown) '(("unknownbar" . 1))))))
 
+(ert-deftest opm-auto-local-declarations-and-priority ()
+  (opm-test-with-registry
+    (let ((org-pretty-math-auto-profile-function nil)
+          (org-pretty-math-preview-template-function nil)
+          (org-export-use-babel nil))
+      (insert "#+LATEX_HEADER_EXTRA: \\renewcommand{\\field}{\\mathbb{F}}\n"
+              "#+LATEX_HEADER: \\newcommand{\\field}{X}\\providecommand{\\field}{Y}\n"
+              "#+LATEX_HEADER: \\DeclareMathOperator*{\\weight}{wt}\n"
+              "#+LATEX_HEADER: \\def\\pair#1#2{(#1,#2)}\n"
+              "#+LATEX_HEADER: \\DeclareRobustCommand{\\poly}[1][x]{\\field[#1]}\n"
+              "#+LATEX_HEADER: \\NewDocumentCommand{\\seq}{m m}{#1_{#2}}\n"
+              "#+LATEX_HEADER: \\newcommand{\\cycle}{\\cycle} % \\def\\fake{Z}\n"
+              "#+LATEX_HEADER: \\newcommand{\\hidden}{\\write18{bad}}\n"
+              "#+LATEX_HEADER: \\pdfstringdefDisableCommands{\\def\\gamma{Y}}\n"
+              "#+LATEX_HEADER: \\renewcommand{\\pi}{\\ensuremath{\\uppi}}\n"
+              "#+begin_src text\n#+LATEX_HEADER: \\def\\field{Z}\n#+end_src\n"
+              "\\(\\weight\\pair{a}{b}+\\poly+\\poly[t]+\\seq{u}{2}+\\pi\\gamma\\)\n")
+      (let ((source (buffer-string)) (export (org-export-as 'latex nil nil t)))
+        (dolist (mode '(pretty hybrid))
+          (org-pretty-math-set-display mode)
+          (jit-lock-fontify-now)
+          (should (equal (opm-test-strings) '("wt(a,b)+𝔽[x]+𝔽[t]+u_{2}+πγ")))
+          (dolist (name '("\\cycle" "\\fake" "\\hidden")) (should-not (opm-test-draw name)))
+          (should (equal source (buffer-string)))
+          (should (equal export (org-export-as 'latex nil nil t))))
+        (org-pretty-math-register "\\field" "P" 'manual)
+        (org-pretty-math-select-preamble 'manual)
+        (should (equal (opm-test-draw "\\field") "P"))
+        (org-pretty-math-select-preamble 'auto)
+        (should (equal (opm-test-draw "\\field") "𝔽"))
+        (org-pretty-math-add-command "\\field" "mine")
+        (org-pretty-math-refresh-preamble)
+        (should (equal (opm-test-draw "\\field") "mine"))
+        (org-pretty-math-mode -1)
+        (should-not org-pretty-math--auto-rules)
+        (should-not org-pretty-math--preamble-timer)))))
+
+(ert-deftest opm-auto-reparse-only-dependent-formulas ()
+  (opm-test-with-registry
+    (insert "#+LATEX_HEADER: \\newcommand{\\wrap}{\\letter}\n\n\\(\\wrap\\) \\(x_2\\)\n")
+    (org-pretty-math-mode 1)
+    (jit-lock-fontify-now)
+    (let ((entry (gethash "x_2" org-pretty-math--cache)))
+      (should entry)
+      (should-not (org-pretty-math--parse-cached "\\wrap"))
+      (insert "More text.\n")
+      (should-not org-pretty-math--preamble-timer)
+      (insert "#+LATEX_HEADER: \\def\\letter{y}\n")
+      (should org-pretty-math--preamble-timer)
+      (org-pretty-math-refresh-preamble)
+      (jit-lock-fontify-now)
+      (should (equal (opm-test-strings) '("y" "x_{2}")))
+      (should (eq entry (gethash "x_2" org-pretty-math--cache)))
+      (delete-region (line-beginning-position 0) (point))
+      (org-pretty-math-refresh-preamble)
+      (jit-lock-fontify-now)
+      (should (equal (opm-test-strings) '("x_{2}"))))))
+
+(ert-deftest opm-auto-personal-profiles-and-manual-overrides ()
+  (opm-test-with-registry
+    (let ((org-pretty-math-auto-profile-function nil)
+          (org-pretty-math-preview-template-function nil))
+      (org-pretty-math-reload-commands (locate-library "org-pretty-math-user.el"))
+      (setq buffer-file-name (expand-file-name "intro_to_codebased_cryptography_slides/slides.org"))
+      (insert "#+LATEX_HEADER: \\renewcommand{\\vect}[1]{\\mathbf{#1}}\n")
+      (org-pretty-math-mode 1)
+      (should (eq org-pretty-math--auto-profile 'coding-slides))
+      (should (equal (opm-test-draw "\\code+\\vect[x]+\\mect") "𝒞+𝒙+𝒎"))
+      (org-pretty-math-select-preamble 'crypto-slides)
+      (should (equal (opm-test-draw "\\negl") "μ"))
+      (org-pretty-math-select-preamble 'auto)
+      (should (equal (opm-test-draw "\\negl") "𝗇𝖾𝗀𝗅(n)"))
+      (setq buffer-file-name nil)
+      (org-pretty-math-refresh-preamble)
+      (should-not (opm-test-draw "\\negl"))
+      (should-not (opm-test-draw "\\gatr"))
+      (should (equal (opm-test-draw "\\pk") "𝗉𝗄"))
+      (should (equal (opm-test-draw "\\vect{x}") "𝒙")))))
+
 (provide 'registry-test)
 ;;; registry-test.el ends here

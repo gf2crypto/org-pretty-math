@@ -77,12 +77,20 @@
     ("tilde" . #x303) ("widetilde" . #x303) ("overline" . #x305)
     ("underline" . #x332)))
 
-(defun org-pretty-math--symbol (name)
+(defun org-pretty-math--base-symbol (name)
   (or (cdr (assoc name org-pretty-math--symbols))
       (when (member name org-pretty-math--entities)
         (let ((entity (org-entity-get name)))
           (when (and (nth 2 entity) (= 1 (length (nth 6 entity))))
             (nth 6 entity))))))
+
+(defun org-pretty-math--symbol (name)
+  (or (org-pretty-math--base-symbol name)
+      ;; upgreek commands inside a local redefinition must resolve to
+      ;; the glyph without expanding the redefined name again.
+      (when (string-prefix-p "up" name)
+        (let ((glyph (org-pretty-math--base-symbol (substring name 2))))
+          (when (and glyph (<= #x370 (aref glyph 0) #x3ff)) glyph)))))
 
 (defconst org-pretty-math--fonts
   '("mathbb" "mathcal" "mathscr" "mathfrak" "mathrm" "mathbf" "mathit" "mathsf"
@@ -97,7 +105,7 @@
       (cl-some (lambda (sizes) (member name sizes)) org-pretty-math--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
                      "frac" "tfrac" "dfrac" "sfrac" "begin" "end" "\\" "hline" "cline" "multicolumn"
-                     "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod" "alert"
+                     "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod" "alert" "ensuremath"
                      "limits" "nolimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "not" "!"))))
 
@@ -443,8 +451,10 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                     (symbol (org-pretty-math--symbol name)))
                (cond
                 ((eq (car-safe rule) 'scale) (scale-argument depth))
+                ((eq (car-safe rule) 'unsupported) (fail))
                 (rule (expand name rule depth))
                 ((equal name "begin") (table depth))
+                ((equal name "ensuremath") (list 'group name (argument (1+ depth))))
                 ((equal name "alert")
                  ;; Beamer overlay specifications require a slide context.
                  (space)

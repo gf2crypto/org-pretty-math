@@ -26,6 +26,9 @@ When nil, only cache background previews in the current buffer."
 Called without arguments in the source buffer.  Return nil for no template.")
 
 (defvar-local org-pretty-math--preview-preamble nil)
+(defvar-local org-pretty-math--preview-dependency-key nil)
+(defvar-local org-pretty-math--header-change-hook nil)
+(defvar org-pretty-math--preamble-timer)
 (defvar-local org-pretty-math--page-foreground nil
   "Foreground of a local light page, or nil to follow the frame.")
 (defvar-local org-pretty-math--preview-refresh-time nil)
@@ -87,7 +90,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
 
 (defun org-pretty-math--preview-invalidate (beg end &rest _)
   "Invalidate previews if a directive is added, changed or deleted."
-  (when org-pretty-math--preview-preamble
+  (when (or org-pretty-math--preview-preamble org-pretty-math--header-change-hook)
     (save-match-data
       (save-excursion
         (let ((case-fold-search t)
@@ -97,8 +100,10 @@ Called without arguments in the source buffer.  Return nil for no template.")
           (when (re-search-forward
                  (rx bol (* blank) "#+" (or "latex_" "setupfile:" "include:"
                                            "language:" "startup:")) limit t)
-            (org-pretty-math--preview-clear)
-            (save-restriction (widen) (jit-lock-refontify))))))))
+            (run-hooks 'org-pretty-math--header-change-hook)
+            (when org-pretty-math--preview-preamble
+              (org-pretty-math--preview-clear)
+              (save-restriction (widen) (jit-lock-refontify)))))))))
 
 (defun org-pretty-math--preview-source (value)
   "Use the contents of a figure, and avoid numbering an isolated equation."
@@ -408,7 +413,7 @@ Called without arguments in the source buffer.  Return nil for no template.")
                                                 (org-pretty-math--preview-base)
                                                 (when figure 'figure))))
                          'utf-8))
-               (key (secure-hash 'sha256 (concat "opm-dvisvgm-3:" payload)))
+               (key (secure-hash 'sha256 (concat "opm-dvisvgm-3:" org-pretty-math--preview-dependency-key payload)))
                (dir (org-pretty-math--preview-directory))
                (file (and dir (expand-file-name (concat "org-pretty-math_" key ".svg") dir))))
           (or (org-pretty-math--preview-restore ov key file)
@@ -419,7 +424,8 @@ Called without arguments in the source buffer.  Return nil for no template.")
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq org-pretty-math--preview-timer nil)
-      (when (org-pretty-math--preview-active-p)
+      (when (and (org-pretty-math--preview-active-p)
+                 (not (bound-and-true-p org-pretty-math--preamble-timer)))
         ;; Cached neighbours need not wait for a slow TeX job.
         (dolist (win (get-buffer-window-list nil nil 'visible))
           (with-selected-window win

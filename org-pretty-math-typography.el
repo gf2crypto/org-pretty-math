@@ -352,7 +352,8 @@ Leave unspecified families alone, including those in the Minimal profile."
   (let ((props (copy-tree org-pretty-math--settings)))
     (dolist (key '(:preamble :display)) (cl-remf props key))
     (when working
-      (setq props (append props (list :preamble org-pretty-math-preamble-profile
+      (setq props (append props (list :preamble (or org-pretty-math-preamble-profile
+                                                   (unless org-pretty-math--manual-default 'auto))
                                      :display org-pretty-math-display))))
     (apply #'org-pretty-math-define-profile name props)
     (org-pretty-math-select-profile name)))

@@ -2,7 +2,7 @@
 
 ;;; Code:
 (require 'org-pretty-math-registry)
-(require 'org-pretty-math-hybrid)
+(require 'org-pretty-math-auto)
 
 (declare-function my/paper--templates "paper-export" (beamer))
 (declare-function my/paper--source-beamer-p "paper-export" ())
@@ -129,6 +129,78 @@
 (dolist (name '("Enc" "Dec" "Gen" "PrivK" "PubK" "Dist" "Init" "GetBits"))
   (org-pretty-math-register-macro (concat "\\" name) 0 (concat "\\mathtt{" name "}") 'crypto-notes))
 (org-pretty-math-register-macro "\\fnc" 1 "\\mathtt{#1}" 'crypto-notes)
+
+;; The project names below are fallbacks for macros supplied by packages
+;; or export templates.  A literal definition in the document wins.
+(defun org-pretty-math-user--profile (template rules)
+  (let* ((file (or buffer-file-name template ""))
+         (case-fold-search nil)
+         (profile
+          (cond
+           ((or (and (gethash "mect" rules) (gethash "gatr" rules))
+                (string-match-p "/intro_to_codebased_cryptography_slides/" file)) 'coding-slides)
+           ((or (and (gethash "Pr" rules) (gethash "Exp" rules))
+                (string-match-p "/modern-cryptography-book/" file)) 'book)
+           ((or (equal (nth 2 (gethash "PubK" rules)) "\\mathsf{PubK}")
+                (string-match-p "/foundations_of_cryptography\\.lecture_course/slides\\.org\\'" file))
+            'crypto-slides)
+           ((or (equal (nth 2 (gethash "PubK" rules)) "\\mathrm{PubK}")
+                (string-match-p "/lecture_public_key_crypto/pkc\\.slides\\.org\\'" file))
+            'public-key-slides)
+           ((string-match-p "/cmc\\.master\\.cryptography-into\\.lecture-notes/" file)
+            'crypto-notes)
+           ((or (gethash "HRM" rules) (string-match-p "/article_hadamard[^/]*/" file)) 'article)
+           ((or (gethash "Gpub" rules) (string-match-p "/pqsigrm-article/" file)) 'pqsigrm))))
+    ;; These are intentional display conventions even if the TeX
+    ;; implementation uses a font switch or a more elaborate construction.
+    (dolist (name '("vect" "matr" "symbfit" "getsR" "scalemath"))
+      (remhash name rules))
+    (when (eq profile 'coding-slides)
+      ;; The course template applies blackboard bold twice to F and
+      ;; builds an operator name indirectly.  Use the equivalent rules.
+      (dolist (pair '(("gf" . "\\mathbb{\\field}") ("supp" . "\\operatorname{\\supportname}")
+                      ("mcel" . "\\pcnotionstyle{McEl}") ("nied" . "\\pcnotionstyle{NiEd}")))
+        (when (string-search (cdr pair) (or (nth 2 (gethash (car pair) rules)) ""))
+          (remhash (car pair) rules))))
+    ;; Reuse notation shared by all profiles that define it.  Reject
+    ;; indirect conflicts too, e.g. \gatr expands via the optional \matr.
+    (let ((shared (make-hash-table :test #'equal)))
+      (maphash
+       (lambda (key rule)
+         (let* ((name (cdr key)) (old (gethash name shared)))
+           (puthash name (if (or (null old) (equal old rule)) rule 'conflict) shared)))
+       org-pretty-math--rules)
+      (let ((again t))
+        (while again
+          (setq again nil)
+          (maphash
+           (lambda (name rule)
+             (when (eq (car-safe rule) 'macro)
+               (let ((body (concat (nth 2 rule) " " (nth 3 rule))) (pos 0))
+                 (while (string-match (rx "\\" (group (+ (in "a-zA-Z")))) body pos)
+                   (setq pos (match-end 0))
+                   (when (eq (gethash (match-string 1 body) shared) 'conflict)
+                     (puthash name 'conflict shared)
+                     (setq again t))))))
+           shared)))
+      (maphash
+       (lambda (name rule)
+         (unless (or (eq rule 'conflict) (gethash name rules)
+                     (gethash (cons nil name) org-pretty-math--rules)
+                     (and profile (gethash (cons profile name) org-pretty-math--rules))
+                     (org-pretty-math--known-p name))
+           (puthash name rule rules)))
+       shared))
+    profile))
+
+(setq org-pretty-math-auto-profile-function #'org-pretty-math-user--profile)
+
+(defun org-pretty-math-user--template-changed (property _value)
+  (when (and (eq property :template) (bound-and-true-p org-pretty-math-mode))
+    (org-pretty-math--queue-preamble)))
+
+(with-eval-after-load 'paper-export
+  (advice-add 'my/paper--remember :after #'org-pretty-math-user--template-changed))
 
 (provide 'org-pretty-math-user)
 ;;; org-pretty-math-user.el ends here

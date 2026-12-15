@@ -14,6 +14,7 @@
 (require 'org-pretty-math-render)
 (require 'org-pretty-math-preamble)
 (require 'org-pretty-math-hybrid)
+(require 'org-pretty-math-auto)
 
 (defvar org-fragtog-ignore-predicates)
 (defvar org-pretty-math-mode)
@@ -39,13 +40,30 @@ Leave this off when editing untrusted documents."
   :group 'org-pretty-math :type 'boolean)
 
 (defun org-pretty-math--parse-cached (body)
-  (let ((key (gethash body org-pretty-math--cache 'absent)))
-    (if (eq key 'absent)
-        (progn
-          (when (>= (hash-table-count org-pretty-math--cache) 2048)
-            (clrhash org-pretty-math--cache))
-          (puthash body (org-pretty-math--parse body) org-pretty-math--cache))
-      key)))
+  ;; Record failed lookups too.  A newly defined macro can unblock them.
+  (car (or (gethash body org-pretty-math--cache)
+           (let ((org-pretty-math--record-names (list nil)))
+             (when (>= (hash-table-count org-pretty-math--cache) 2048)
+               (clrhash org-pretty-math--cache))
+             (setcar org-pretty-math--record-names (org-pretty-math--parse body))
+             (puthash body org-pretty-math--record-names org-pretty-math--cache)))))
+
+(defun org-pretty-math--update-notation (old rules files-changed)
+  "Invalidate only cached trees that depend on changed names."
+  (let ((changes (make-hash-table :test #'equal)))
+    (unless (or org-pretty-math-preamble-profile org-pretty-math--manual-default)
+      (dolist (table (delq nil (list old rules)))
+        (maphash (lambda (name _)
+                   (unless (equal (and old (gethash name old)) (gethash name rules))
+                     (puthash name t changes)))
+                 table)))
+    (when (> (hash-table-count changes) 0)
+      (maphash (lambda (body entry)
+                 (when (cl-some (lambda (name) (gethash name changes)) (cdr entry))
+                   (remhash body org-pretty-math--cache)))
+               org-pretty-math--cache))
+    (when (or files-changed (> (hash-table-count changes) 0))
+      (org-pretty-math--refresh))))
 
 (defun org-pretty-math--wrapped-environment ()
   "Recognize a display split by Org into a paragraph, environment and paragraph."
@@ -413,7 +431,9 @@ Nil selects source in Pretty and LaTeX in Hybrid."
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
       (when (and org-pretty-math-mode
-                 (or (null profile) (eq profile org-pretty-math-preamble-profile)))
+                 (or (null profile) (eq profile org-pretty-math-preamble-profile)
+                     (and org-pretty-math--notation-active (not org-pretty-math-preamble-profile))))
+        (when org-pretty-math--notation-active (org-pretty-math--queue-preamble))
         (org-pretty-math--reset-notation)))))
 
 (add-hook 'org-pretty-math--rules-changed-hook #'org-pretty-math--rules-changed)
@@ -429,6 +449,8 @@ Pretty keeps the source and Hybrid can request a LaTeX preview."
   (if org-pretty-math-mode (org-pretty-math--refresh) (org-pretty-math-mode 1)))
 
 (defun org-pretty-math--disable ()
+  (org-pretty-math--auto-stop)
+  (remove-hook 'org-pretty-math--notation-updated-hook #'org-pretty-math--update-notation t)
   (remove-hook 'text-scale-mode-hook #'org-pretty-math--recenter t)
   (remove-hook 'window-scroll-functions #'org-pretty-math--preview-schedule t)
   (remove-hook 'org-cycle-hook #'org-pretty-math--cycle t)
@@ -466,6 +488,8 @@ Pretty keeps the source and Hybrid can request a LaTeX preview."
     (add-hook 'after-change-functions #'org-pretty-math--change nil t)
     (add-hook 'change-major-mode-hook #'org-pretty-math--disable nil t)
     (jit-lock-register #'org-pretty-math--fontify)
+    (org-pretty-math--auto-start)
+    (add-hook 'org-pretty-math--notation-updated-hook #'org-pretty-math--update-notation nil t)
     (org-pretty-math--refresh)))
 
 (provide 'org-pretty-math)
