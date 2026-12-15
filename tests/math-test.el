@@ -107,7 +107,7 @@
                   ("{x+y=z}" . "x+y=z")
                   ("a\\big\\| b" . "a‖b")))
     (should (equal (opm-test-draw (car pair)) (cdr pair))))
-  (dolist (s '("\\stackrel{?}{=}" "a\\limits_i" "\\sum\\limitsExtra"
+  (dolist (s '("\\stackrel{?}{}" "a\\limits_i" "\\sum\\limitsExtra"
                "\\mathord{x+y}^2" "x{a+b}" "\\rm x" "\\operatorname*{a\\unknown}"))
     (should-not (opm-test-draw s))))
 
@@ -370,6 +370,33 @@
                  "\\begin{pmatrix}\\frac{a&b}{c}\\end{pmatrix}"
                  "\\begin{pmatrix}a&b\\end{bmatrix}"
                  "\\begin{align*}x&=\\begin{matrix}a&\\bad\\end{matrix}\\end{align*}"))
+    (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-annotations-and-script-stacks ()
+  (dolist (pair '(("a\\stackrel{?}{=}b" . " ?\na=b")
+                  ("A\\underbrace{a+b+c}_{m}B" . "Aa+b+cB\n ╰─┬─╯\n   m")
+                  ("A\\overbrace{a+b}^{k}B" . "  k\n ╭┴╮\nAa+bB")
+                  ("\\sum_{\\substack{i=1\\\\j=2}}x" . "∑   x\n i=1\n j=2")
+                  ("\\widehat{ab}" . "ˆ\nab")
+                  ("\\vec{xy}" . "⟶\nxy")
+                  ("\\left.x\\right|_{x=0}" . "x|_{x=0}")
+                  ("\\bigl[0,1\\bigr)" . "[0,1)")
+                  ("\\big(x\\big)\\Bigm/\\bigg(y\\bigg)" . "(x)/(y)")
+                  ("\\left\\|x\\right." . "‖x")
+                  ("\\begin{aligned}x&=1\\end{aligned}\\qed" . "x=1□")))
+    (should (equal (opm-test-draw (car pair)) (cdr pair))))
+  (should (equal (opm-test-draw "\\sum_{\\begin{subarray}{c}i\\\\j\\end{subarray}}x")
+                 (opm-test-draw "\\sum_{\\substack{i\\\\j}}x")))
+  (dolist (pair '(("\\underbrace{x+y}_{k}" . "(x+y)⏟_{k}")
+                  ("a\\stackrel{?}{=}b" . "a≟b")
+                  ("\\sum_{\\substack{i=1\\\\j=2}}x" . "∑_{i=1; j=2}x")
+                  ("\\begin{array}{c|c}a&b\\\\\\hline c&d\\end{array}" . "(a │ b; ─c │ d)")
+                  ("\\begin{pmatrix}a&&c\\\\&b&\\end{pmatrix}" . "(a,  , c;  , b,  )")))
+    (should (equal (org-pretty-math--render (org-pretty-math--parse (car pair)) nil t)
+                   (cdr pair))))
+  (dolist (bad '("\\substack{}" "\\substack{i\\\\}" "\\substack{a&b}"
+                 "\\overbrace{x}^{\\bad}" "\\underbrace{\\bad}_a" "\\stackrel{\\bad}{=}"
+                 "\\bigg x" "\\left.x\\right" "\\left(x\\right]"))
     (should-not (opm-test-draw bad))))
 
 (ert-deftest opm-labelled-arrows ()
@@ -702,8 +729,8 @@
   (should (equal (opm-test-draw "\\left(\\bigl[x\\bigr]\\right)") "([x])"))
   (should (equal (opm-test-draw "\\left\\{x\\mid y\\right\\}") "{x∣y}"))
   (should (equal (opm-test-draw "\\hat{x}") (string ?x #x302)))
-  (dolist (bad '("\\left(x" "\\right)" "\\bigl[x\\bigr)" "\\left.x\\right|"
-                 "\\widehat{ab}" "\\vec{xy}"))
+  (dolist (bad '("\\left(x" "\\right)" "\\bigl[x\\bigr)" "\\left.x"
+                 "\\widehat{\\bad}" "\\vec{}"))
     (should-not (opm-test-draw bad))))
 
 (provide 'math-test)

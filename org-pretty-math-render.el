@@ -239,22 +239,29 @@ meets at an alignment point.  Missing trailing cells take no space."
 (defun org-pretty-math--compact-grid (rows fences draw &optional array)
   "Keep a matrix in a paragraph on one line, separating rows with semicolons."
   (let ((pair (or (cadr fences) "()"))
-        (bars (and array (org-pretty-math--array-bars array))))
-  (when (and array (or (org-pretty-math--array-rules array)
-                       (org-pretty-math--array-overrides array) (equal pair "{")))
+        (bars (and array (org-pretty-math--array-bars array)))
+        (rules (and array (copy-sequence (org-pretty-math--array-rules array))))
+        (index 0))
+    (when (and array (or (org-pretty-math--array-overrides array) (equal pair "{")))
       (throw 'unsupported nil))
-    (concat (funcall draw (list (list 'symbol (substring pair 0 1))))
+    (cl-labels ((rule ()
+                  (let (lines)
+                    (while (and rules (= (caar rules) index))
+                      (let ((mask (cdr (pop rules))))
+                        (unless (cl-every #'identity mask) (throw 'unsupported nil))
+                        (push (funcall draw '((symbol "─"))) lines)))
+                    (apply #'concat lines))))
+      (concat (funcall draw (list (list 'symbol (substring pair 0 1))))
             (mapconcat
              (lambda (row)
                (let ((i 0) parts)
                  (dolist (cell row)
-                   (unless cell (throw 'unsupported nil))
                    (let ((bar (and bars (aref bars i))))
                      (cond ((memq bar '(1 2))
                             (push (funcall draw (list (list 'symbol (if (= bar 1) " │ " " ║ ")))) parts))
                            ((> i 0) (push (funcall draw '((literal ", "))) parts))))
-                   (let ((value (funcall draw cell)))
-                     (when (or (string-blank-p value) (string-match-p "[;\n]" value))
+                   (let ((value (funcall draw (or cell '((literal " "))))))
+                     (when (or (and cell (string-blank-p value)) (string-match-p "[;\n]" value))
                        (throw 'unsupported nil))
                      (push (if (and (cdr row) (string-search "," value))
                                (concat "(" value ")")
@@ -262,9 +269,10 @@ meets at an alignment point.  Missing trailing cells take no space."
                    (cl-incf i))
                  (when (and bars (> (aref bars i) 0))
                    (push (funcall draw (list (list 'symbol (if (= (aref bars i) 1) " │" " ║")))) parts))
-                 (apply #'concat (nreverse parts))))
+                 (prog1 (concat (rule) (apply #'concat (nreverse parts)))
+                   (cl-incf index))))
              rows (funcall draw '((literal "; "))))
-            (funcall draw (list (list 'symbol (substring pair 1)))))))
+            (rule) (funcall draw (list (list 'symbol (substring pair 1))))))))
 
 (defun org-pretty-math--grid-model (nodes draw inline)
   "Render leaves of NODES once with DRAW, retaining the table structure."
@@ -273,6 +281,19 @@ meets at an alignment point.  Missing trailing cells take no space."
          (let (run parts)
            (while seq
              (cond
+              ((and (not inline) (eq (caar seq) 'annotation))
+               (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+               (pcase-let ((`(annotation ,name ,base ,label) (pop seq)))
+                 (push (list 'annotation name (sequence-model base)
+                             (when label (funcall draw label nil t))
+                             org-pretty-math-scale) parts)))
+              ((and (not inline) (eq (caar seq) 'script)
+                    (let ((arg (nth 2 (car seq))))
+                      (and (length= arg 1) (eq (caar arg) 'substack))))
+               (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
+               (let* ((node (pop seq)) (rows (nth 2 (car (nth 2 node)))))
+                 (push (list 'substack (cadr node)
+                             (mapcar (lambda (line) (funcall draw line nil t)) rows)) parts)))
               ((and (not inline) (eq (caar seq) 'arrow))
                (when run (push (funcall draw (nreverse run) t) parts) (setq run nil))
                (pcase-let ((`(arrow ,head ,above ,below) (pop seq)))
@@ -317,7 +338,8 @@ meets at an alignment point.  Missing trailing cells take no space."
                                (mapcar (lambda (s) (funcall draw (list (list 'symbol s))))
                                        (cdr fences)))
                          parts)
-                   (while (eq (caar seq) 'script)
+                   (while (and (eq (caar seq) 'script)
+                               (not (eq (caar (nth 2 (car seq))) 'substack)))
                      (let ((script (pop seq)))
                        (push (list 'index (cadr script) (funcall draw (list script))) parts))))))))
            (when run (push (funcall draw (nreverse run) (consp parts)) parts))
@@ -490,6 +512,30 @@ Measure single cells first, then widen spans that need more room."
                     (when text (list (cons (/ (- total (funcall measure text)) 2) text))))
                   (list above arrow below)))))
 
+(defun org-pretty-math--brace-line (width above scale measure)
+  "Draw an extensible horizontal brace within WIDTH in the current font."
+  (let* ((face (list (list :height (float scale)) 'fixed-pitch 'org-pretty-math-symbol-face))
+         (unit (max 1 (funcall measure (propertize "─" 'face face))))
+         (arm (make-string (max 0 (/ (- (/ width unit) 3) 2)) ?─)))
+    (propertize (if above (concat "╭" arm "┴" arm "╮") (concat "╰" arm "┬" arm "╯"))
+                'face face)))
+
+(defun org-pretty-math--decorate-box (box labels above measure)
+  "Stack LABELS above or below BOX without moving its mathematical axis."
+  (let* ((width (cl-loop with w = (car box) for s in labels
+                         do (setq w (max w (funcall measure s))) finally return w))
+         (pad (/ (- width (car box)) 2))
+         (middle (cdr (org-pretty-math--box-row (list (cons pad box)))))
+         (blank (make-list (length labels) nil))
+         (lines (mapcar (lambda (s) (list (cons (/ (- width (funcall measure s)) 2) s))) labels)))
+    (cons width (if above (append lines middle blank) (append blank middle lines)))))
+
+(defun org-pretty-math--accent-label (name)
+  (pcase name
+    ((or "hat" "widehat") "ˆ")
+    ((or "tilde" "widetilde") "˜")
+    ("vec" "⟶")))
+
 (defun org-pretty-math--grid-layout (model measure unit)
   "Lay out MODEL using MEASURE in character columns or pixels of size UNIT."
   (cl-labels
@@ -497,8 +543,8 @@ Measure single cells first, then widen spans that need more room."
          ;; A one-sided arrow reserves the opposite row only until the
          ;; adjacent boxes have been aligned to its shaft.
          (let ((rows (cdr box)))
-           (when (null (car rows)) (pop rows))
-           (if (car (last rows)) rows (butlast rows))))
+           (while (and rows (null (car rows))) (pop rows))
+           (when rows (seq-take rows (1+ (cl-position-if #'identity rows :from-end t))))))
        (sequence-box (parts scale)
          (let (boxes height)
            (dolist (part parts)
@@ -508,6 +554,21 @@ Measure single cells first, then widen spans that need more room."
                            (list (funcall measure part) (list (cons 0 part))))
                           ((eq (car part) 'arrow)
                            (org-pretty-math--arrow-box part measure))
+                          ((eq (car part) 'substack)
+                           (org-pretty-math--decorate-box '(0 nil) (nth 2 part)
+                                                          (eq (cadr part) ?^) measure))
+                          ((eq (car part) 'annotation)
+                           (pcase-let* ((`(annotation ,name ,base ,label ,factor) part)
+                                        (box (sequence-box base scale))
+                                        (above (not (member name '("underbrace" "underset"))))
+                                        (mark (if (member name '("underbrace" "overbrace"))
+                                                  (org-pretty-math--brace-line
+                                                   (car box) above factor measure)
+                                                (when-let* ((s (org-pretty-math--accent-label name)))
+                                                  (propertize s 'face 'org-pretty-math-symbol-face)))))
+                             (org-pretty-math--decorate-box
+                              box (delq nil (if above (list label mark) (list mark label)))
+                              above measure)))
                           ((eq (car part) 'index)
                            ;; An index belongs to the whole matrix, at its
                            ;; upper or lower right corner.
@@ -572,7 +633,7 @@ Measure single cells first, then widen spans that need more room."
     (when (string-blank-p text) (throw 'unsupported nil))
     ;; Rules and arrows are generated during layout, after the leaf glyph checks.
     (when (and (or graphical (not noninteractive))
-               (cl-some (lambda (c) (and (or (<= #x2500 c #x257F) (memq c '(?→ ?←)))
+               (cl-some (lambda (c) (and (or (<= #x2500 c #x257F) (memq c '(?→ ?← ?ˆ ?˜ ?⟶)))
                                          (not (char-displayable-p c)))) text))
       (throw 'unsupported nil))
     (when graphical (put-text-property 0 1 'org-pretty-math-grid model text))
@@ -637,6 +698,28 @@ Use compact matrices and labelled arrows when INLINE."
                                         row))
                               children)
                       value graphical))
+                    ('substack
+                     (mapconcat (lambda (row) (draw row depth offset alphabet t))
+                                children (draw '((literal "; ")) depth offset nil)))
+                    ('annotation
+                     (let* ((label (nth 3 node))
+                            (up (not (member value '("underbrace" "underset"))))
+                            (brace (member value '("underbrace" "overbrace")))
+                            (accent (org-pretty-math--accent-label value))
+                            (base (draw children depth offset alphabet t)))
+                       (cond
+                        ((and (equal value "stackrel") (equal base "=")
+                              (equal label '((literal "?"))))
+                         (draw '((symbol "≟")) depth offset nil))
+                        (accent (concat (draw (list (list 'symbol accent)) depth offset nil)
+                                        (wrap base depth offset)))
+                        (t
+                         (concat (if (or brace (cdr children)) (wrap base depth offset) base)
+                                 (when brace
+                                   (draw (list (list 'symbol (if up "⏞" "⏟"))) depth offset nil))
+                                 (when label
+                                   (draw (list (list 'script (if up ?^ ?_) label))
+                                         depth offset nil)))))))
                     ('arrow
                      ;; Inside a paragraph or a script, keep the arrow on one line.
                      (let ((gap org-pretty-math-relation-space))
@@ -702,9 +785,10 @@ Use compact matrices and labelled arrows when INLINE."
                      (let ((inner (draw children depth offset alphabet))
                            (mark (cdr (assoc value org-pretty-math--accents))))
                        (cond
-                        ((and graphical (member value '("overline" "underline")))
+                        ((and graphical (or (member value '("overline" "underline"))
+                                            (and (equal value "bar") (> (length inner) 1))))
                          (add-face-text-property
-                          0 (length inner) (if (equal value "overline")
+                          0 (length inner) (if (not (equal value "underline"))
                                                '(:overline t) '(:underline t)) nil inner)
                          inner)
                         ((and (= (length inner) 1)
@@ -712,7 +796,11 @@ Use compact matrices and labelled arrows when INLINE."
                          (let ((result (concat inner (string mark))))
                            (set-text-properties 1 2 (text-properties-at 0 inner) result)
                            result))
-                        (t (throw 'unsupported nil)))))
+                        (t (concat (draw (list (list 'symbol
+                                                     (or (org-pretty-math--accent-label value)
+                                                         (if (equal value "underline") "_" "¯"))))
+                                         depth offset nil)
+                                   (wrap inner depth offset))))))
                     ('alphabet
                      (cond
                       ((and (member alphabet '("boldsymbol" "symbfit" "mathbf"))
