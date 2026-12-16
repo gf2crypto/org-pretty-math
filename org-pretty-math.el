@@ -10,6 +10,7 @@
 ;;; Code:
 (require 'org)
 (require 'org-element)
+(require 'org-fold)
 (require 'jit-lock)
 (require 'org-pretty-math-render)
 (require 'org-pretty-math-preamble)
@@ -23,6 +24,7 @@
 (defvar-local org-pretty-math--current nil)
 (defvar-local org-pretty-math--pending nil)
 (defvar-local org-pretty-math--resume-timer nil)
+(defvar-local org-pretty-math--scroll-timer nil)
 
 (defcustom org-pretty-math-time-budget 0.008
   "Seconds per rendering pass, checked between fragments.  Nil is unlimited."
@@ -322,6 +324,45 @@ Leave this off when editing untrusted documents."
                 (goto-char end))))))))
   nil)
 
+(defun org-pretty-math--check-visible (buffer)
+  "Catch missing overlays on lines JIT already marked fontified in BUFFER."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq org-pretty-math--scroll-timer nil)
+      (when (and org-pretty-math-mode (memq org-pretty-math-display '(pretty hybrid)))
+        (dolist (win (get-buffer-window-list nil nil 'visible))
+          ;; Read the final viewport after redisplay.  The normal matcher
+          ;; skips existing overlays and respects point and the time budget.
+          (when-let* ((limit (window-end win t))
+                      (beg (max (point-min) (window-start win)))
+                      (end (min (point-max) limit))
+                      ((< beg end)))
+            ;; Window end is exclusive and fontify extends to end of line.
+            (org-pretty-math--fontify beg (1- end))))))))
+
+(defun org-pretty-math--scroll (&rest _)
+  "Coalesce scroll events without parsing during redisplay."
+  (when (and (memq org-pretty-math-display '(pretty hybrid))
+             (not org-pretty-math--scroll-timer))
+    (setq org-pretty-math--scroll-timer
+          (run-with-idle-timer 0.1 nil #'org-pretty-math--check-visible (current-buffer)))))
+
+(defun org-pretty-math--unfold-block (beg end hide &optional spec)
+  "Invalidate skipped math in an Org block revealed between BEG and END.
+HIDE and SPEC are the visibility flag and folding spec used by Org."
+  ;; TAB on a block bypasses org-cycle-hook.  Org refreshes the boundary
+  ;; newlines, but the body can still be marked fontified from a hidden pass.
+  (when-let* (((and (not hide) spec (bound-and-true-p org-pretty-math-mode)
+                    (memq org-pretty-math-display '(pretty hybrid))))
+              (block (org-fold-core-get-folding-spec-from-alias 'block))
+              ((eq block (org-fold-core-get-folding-spec-from-alias spec))))
+    ;; Before Org removes the folds we can limit even a buffer-wide
+    ;; "show all" to the blocks that were actually hidden.
+    (pcase-dolist (`(,start ,stop ,_) (org-fold-get-regions :specs block :from beg :to end))
+      (jit-lock-refontify (max beg start) (min end stop)))))
+
+(advice-add 'org-fold-core-region :before #'org-pretty-math--unfold-block)
+
 (defun org-pretty-math--cycle (&optional state)
   (when org-pretty-math-skip-hidden
     ;; JIT can mark hidden text fontified without rendering it.  Invalidate
@@ -427,6 +468,8 @@ turn the intervening prose into verbatim text before Org fontifies LaTeX."
 
 (defun org-pretty-math--clear (&optional keep-previews)
   (unless keep-previews (org-pretty-math--preview-clear))
+  (when org-pretty-math--scroll-timer (cancel-timer org-pretty-math--scroll-timer))
+  (setq org-pretty-math--scroll-timer nil)
   (when org-pretty-math--resume-timer (cancel-timer org-pretty-math--resume-timer))
   (setq org-pretty-math--pending nil org-pretty-math--resume-timer nil)
   (setq org-pretty-math--current nil)
@@ -508,6 +551,7 @@ Pretty keeps the source and Hybrid can request a LaTeX preview."
   (remove-hook 'org-pretty-math--notation-updated-hook #'org-pretty-math--update-notation t)
   (remove-hook 'text-scale-mode-hook #'org-pretty-math--recenter t)
   (remove-hook 'window-scroll-functions #'org-pretty-math--preview-schedule t)
+  (remove-hook 'window-scroll-functions #'org-pretty-math--scroll t)
   (remove-hook 'org-cycle-hook #'org-pretty-math--cycle t)
   (remove-hook 'before-change-functions #'org-pretty-math--preview-invalidate t)
   (remove-hook 'after-change-functions #'org-pretty-math--preview-invalidate t)
@@ -536,6 +580,7 @@ Pretty keeps the source and Hybrid can request a LaTeX preview."
                   #'org-pretty-math--font-lock)
     (add-hook 'text-scale-mode-hook #'org-pretty-math--recenter nil t)
     (add-hook 'window-scroll-functions #'org-pretty-math--preview-schedule nil t)
+    (add-hook 'window-scroll-functions #'org-pretty-math--scroll nil t)
     (add-hook 'before-change-functions #'org-pretty-math--preview-invalidate nil t)
     (add-hook 'after-change-functions #'org-pretty-math--preview-invalidate nil t)
     (add-hook 'org-cycle-hook #'org-pretty-math--cycle nil t)
