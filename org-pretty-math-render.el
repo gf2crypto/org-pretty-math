@@ -884,10 +884,12 @@ Use compact matrices and labelled arrows when INLINE."
                        (org-pretty-math--require-visible base)
                        (concat sign
                                (cond
-                                ;; A second overline would hide an inner bar.
-                                ;; Scripts also break a line across the radicand.
-                                ((and graphical (not (text-property-not-all 0 (length base) 'display nil base))
-                                      (not (text-property-not-all 0 (length base) 'org-pretty-math-bar nil base)))
+                                ;; Emacs draws the overline at the top of the
+                                ;; row, even across raised and lowered glyphs.
+                                ;; Don't merge it with an existing inner bar.
+                                ((and graphical
+                                      (not (text-property-not-all
+                                            0 (length base) 'org-pretty-math-bar nil base)))
                                  (org-pretty-math--overline base))
                                 ((and degree (not graphical) (length= base 1)
                                       (string-match-p (rx alnum) base)) base)
