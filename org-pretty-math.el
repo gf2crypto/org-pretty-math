@@ -229,6 +229,16 @@ Leave this off when editing untrusted documents."
     (setq org-pretty-math--resume-timer
           (run-at-time 0.01 nil #'org-pretty-math--resume (current-buffer)))))
 
+(defun org-pretty-math--queue-region (beg end)
+  "Recheck math in BEG..END independently of the JIT fontified flag."
+  (when (< beg end)
+    ;; Repeated edits to the same line can arrive before the timer runs.
+    (let ((next (car org-pretty-math--pending)))
+      (unless (and next (<= (car next) beg) (<= end (cdr next)))
+        (push (cons (copy-marker beg) (copy-marker end t))
+              org-pretty-math--pending)))
+    (org-pretty-math--schedule)))
+
 (defun org-pretty-math--resume (buffer)
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
@@ -276,6 +286,11 @@ Leave this off when editing untrusted documents."
                     (forward-line -1)
                     (unless (looking-at-p (rx (* blank) (or "\\[" "$$") (* blank) eol))
                       (goto-char beg)))))))
+          ;; An ordinary JIT pass usually gets here first.  Retire the
+          ;; covered request now and queue only the unfinished tail below.
+          (when-let* ((next (car org-pretty-math--pending))
+                      ((<= (point) (car next) (cdr next) end)))
+            (pop org-pretty-math--pending))
           ;; A complete formula may also extend past the requested end.
           (while (and (< (point) end)
                       (re-search-forward (rx (or "\\(" "\\[" "$" (seq bol (* blank) "\\begin{")))
@@ -303,9 +318,7 @@ Leave this off when editing untrusted documents."
                     (org-pretty-math--show beg finish body))
                   (goto-char finish)))
               (when (and deadline (< (point) end) (> (float-time) deadline))
-                (push (cons (copy-marker (point)) (copy-marker end t))
-                      org-pretty-math--pending)
-                (org-pretty-math--schedule)
+                (org-pretty-math--queue-region (point) end)
                 (goto-char end))))))))
   nil)
 
@@ -343,12 +356,14 @@ Leave this off when editing untrusted documents."
 (defun org-pretty-math--change (beg end old-length)
   (when (memq org-pretty-math-display '(pretty hybrid))
     (let ((from (save-excursion (goto-char beg) (line-beginning-position)))
-          (to (save-excursion (goto-char end) (line-end-position))))
+          (to (save-excursion (goto-char end) (line-end-position)))
+          removed)
       ;; Removing only the intersecting part can split a display overlay
       ;; when a delimiter occupies a separate line.
       (dolist (ov (overlays-in from to))
         (when (overlay-get ov 'org-pretty-math)
-          (setq from (min from (overlay-start ov))
+          (setq removed t
+                from (min from (overlay-start ov))
                 to (max to (overlay-end ov)))
           (delete-overlay ov)))
       (let ((old org-pretty-math--current))
@@ -356,7 +371,11 @@ Leave this off when editing untrusted documents."
               (when (and old (< (car old) beg)
                          (< (+ beg old-length) (cdr old)))
                 (cons (car old) (+ (cdr old) (- end beg old-length))))))
-      (jit-lock-refontify from to))))
+      (jit-lock-refontify from to)
+      ;; A delayed jit-lock-force-redisplay can mark the line fontified
+      ;; without running our matcher.  Keep the invalidated range until
+      ;; math has had a chance to run, even if ordinary font lock skips it.
+      (when removed (org-pretty-math--queue-region from to)))))
 
 (defun org-pretty-math--theme-updated (&rest _)
   (dolist (buffer (buffer-list))
