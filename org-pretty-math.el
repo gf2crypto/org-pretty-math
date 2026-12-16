@@ -372,6 +372,40 @@ Leave this off when editing untrusted documents."
   "Avoid a second, synchronous org-fragtog job with a different header."
   org-pretty-math-mode)
 
+(defun org-pretty-math--emphasis (limit)
+  "Let Org style emphasis up to LIMIT, skipping markers inside math.
+For example, the equals signs in two occurrences of x'=\\alpha can otherwise
+turn the intervening prose into verbatim text before Org fontifies LaTeX."
+  (let ((opener (format "\\([%s]\\|^\\)\\([~=*/_+]\\)"
+                        (car org-emphasis-regexp-components))))
+    (catch 'found
+      (while (re-search-forward opener limit t)
+        (let ((start (match-beginning 0)) (marker (match-beginning 2)) (end (point)))
+          (goto-char start)
+          ;; Ask the parser only for plausible pairs.  Overlays may not
+          ;; exist yet, or may have been removed for editing at point.
+          (when (and (looking-at (if (memq (char-after marker) '(?= ?~))
+                                     org-verbatim-re org-emph-re))
+                     (not (save-excursion
+                            (goto-char marker)
+                            (memq (org-element-type (org-element-context))
+                                  '(latex-fragment latex-environment))))
+                     (org-do-emphasis-faces end))
+            (throw 'found t))
+          (goto-char end))))))
+
+(defun org-pretty-math--font-lock (fontify &rest args)
+  "Run FONTIFY with ARGS and guard Org's emphasis matcher in this buffer."
+  ;; Preserve keyword order and pick up changes by org-modern.  Do not
+  ;; mutate Org's shared rules or the cached list used outside this pass.
+  (let ((font-lock-keywords
+         (mapcar (lambda (rule)
+                   (if (eq (car-safe rule) 'org-do-emphasis-faces)
+                       (cons #'org-pretty-math--emphasis (cdr rule))
+                     rule))
+                 font-lock-keywords)))
+    (apply fontify args)))
+
 (defun org-pretty-math--clear (&optional keep-previews)
   (unless keep-previews (org-pretty-math--preview-clear))
   (when org-pretty-math--resume-timer (cancel-timer org-pretty-math--resume-timer))
@@ -449,6 +483,8 @@ Pretty keeps the source and Hybrid can request a LaTeX preview."
   (if org-pretty-math-mode (org-pretty-math--refresh) (org-pretty-math-mode 1)))
 
 (defun org-pretty-math--disable ()
+  (remove-function (local 'font-lock-fontify-region-function) #'org-pretty-math--font-lock)
+  (font-lock-flush)
   (org-pretty-math--auto-stop)
   (remove-hook 'org-pretty-math--notation-updated-hook #'org-pretty-math--update-notation t)
   (remove-hook 'text-scale-mode-hook #'org-pretty-math--recenter t)
@@ -477,6 +513,8 @@ Pretty keeps the source and Hybrid can request a LaTeX preview."
       (user-error "This mode requires Org"))
     (setq org-pretty-math--cache (make-hash-table :test #'equal))
     (setq org-pretty-math--preview-cache (make-hash-table :test #'equal))
+    (add-function :around (local 'font-lock-fontify-region-function)
+                  #'org-pretty-math--font-lock)
     (add-hook 'text-scale-mode-hook #'org-pretty-math--recenter nil t)
     (add-hook 'window-scroll-functions #'org-pretty-math--preview-schedule nil t)
     (add-hook 'before-change-functions #'org-pretty-math--preview-invalidate nil t)
