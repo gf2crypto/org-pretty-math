@@ -167,6 +167,15 @@
       (should (equal (opm-test-draw "\\alpha") "α")))
     (org-pretty-math-mode -1)))
 
+(ert-deftest opm-new-notation-respects-document-rules ()
+  (opm-test-with-registry
+    (insert "\\(\\sqrt[n]{\\symbb{F}}\\parallel\\hom(A,B)\\quad\\ddot{x}\\pod{n}\\cfrac{1}{n}\\)")
+    (should-not (org-pretty-math--unknown))
+    (org-pretty-math-register-macro "\\symbb" 1 "\\mathcal{#1}" 'article)
+    (org-pretty-math-register "\\hom" "Hom" 'article)
+    (org-pretty-math-select-preamble 'article)
+    (should (equal (opm-test-draw "\\symbb{C}\\hom(A,B)") "𝒞Hom(A,B)"))))
+
 (ert-deftest opm-operator-spacing-through-macros ()
   (opm-test-with-registry
     (org-pretty-math-reload-commands (locate-library "org-pretty-math-user.el"))

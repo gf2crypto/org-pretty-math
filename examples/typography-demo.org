@@ -15,9 +15,43 @@
 \(C^{(2)}\), \(C_{\mathrm{pub}}\), \(G_{\mathrm{sec}}\),
 \(a_{i,j}^{(s)}\) и \(x^{q^{m-1}}\).
 
+Сравните \(\symbf{A\alpha}\), \(\symbfup{A\alpha}\) и \(\symbfit{A\alpha}\).
+В \(\mathbf{A\mathnormal{x}B}\) только средняя буква сохраняет обычное
+начертание.
+
+\[
+  \symit{h}\quad\symbb{F}\quad\symcal{C}\quad\symfrak{g}\quad
+  \symsfup{A2}\quad\symtt{A2}
+\]
+
+** Корни и знаки над буквами
+
+Сравните \(\sqrt{x}^2\) и \(\sqrt{x^2}\). В выражении \(\sqrt[k+1]{a+b}z\)
+проверьте, где заканчивается черта. Как меняется запись при увеличении
+шрифта командой =C-x C-+=?
+
+\[
+  \sqrt[3]{x}\quad\sqrt[4]{y}\quad 2\sqrt[n]{a+b}\quad\sqrt{\overline{x}}
+\]
+
+\(\ddot{x}\), \(\dddot{y}\), \(\check{u}\), \(\breve{v}\), \(\acute{e}\),
+\(\grave{a}\), \(\mathring{A}\).
+
+Сравните стрелку в строке \(\overrightarrow{AB}\) и над буквами в
+отдельной формуле.
+
+\[
+  \overrightarrow{AB}+\overrightarrow{BC}=\overrightarrow{AC}
+  \quad\overleftarrow{XYZ}\quad\overleftrightarrow{AB}
+\]
+
 ** Отношения, пределы и дроби
 
 \(A\preceq B\), \(P\not\ll Q\), \(x\gtrsim y\), \(a\equiv b\pmod{7}\).
+
+\(a\parallel b\), \(x\nparallel y\), \(A\multimap B\), \(a\equiv b\pod{7}\).
+Сравните интервалы в \(a\thinspace b\:c\thickspace d\enspace e\) и
+перед аргументами в \(\arcsin x\), \(\lg n\), \(\hom(A,B)\).
 
 Сравните \(A\cong B\), \(A\simeq B\), \(a\sim b\) и \(a\thicksim b\).
 
@@ -43,6 +77,7 @@
 
 Для вложенных дробей \(\frac{1}{1+\frac{1}{n}}\) и
 \(\frac{\frac12}{\frac34}\) проверьте скобки в числителе и знаменателе.
+Сравните первую дробь с \(\cfrac{1}{1+\cfrac{1}{n}}\).
 
 Сравните \(\sfrac12\), \(\sfrac{a}{b}\), \(N^{\sfrac14}\),
 \(\sfrac{a+b}{c+d}\) и \(\frac{1}{N^{\sfrac14}}\).

@@ -46,7 +46,17 @@
     ("iint iiint iiiint oint oiint oiiint"
      "∬∭⨌∮∯∰")
     ("hbar hslash aleph Re Im"
-     "ℏℏℵℜℑ"))
+     "ℏℏℵℜℑ")
+    ("parallel nparallel triangle triangleleft triangleright lessgtr gtrless multimap leadsto"
+     "∥∦△◁▷≶≷⊸⇝")
+    ("rightleftharpoons leftrightharpoons coprod bigodot circledast circledcirc complement backslash"
+     "⇌⇋∐⨀⊛⊚∁\\")
+    ("dagger ddagger bigstar prime imath jmath varpi varsigma varrho gimel beth daleth"
+     "†‡★′ıȷϖςϱℷℶℸ")
+    ("lesseqgtr gtreqless succ succcurlyeq angle smile frown therefore because mho checkmark"
+     "⋚⋛≻≽∠⌣⌢∴∵℧✓")
+    ("clubsuit spadesuit heartsuit diamondsuit bigtriangleup bigtriangledown leftsquigarrow bigvee"
+     "♣♠♡♢△▽⇜⋁"))
   "Commands paired with their expected glyphs, in the same order.")
 
 (ert-deftest opm-standard-symbols-in-both-modes ()
@@ -608,9 +618,83 @@
                   ("\\sqrt x+y" . "√(x)+y")
                   ("\\Pr[A]" . "Pr[A]")))
     (should (equal (opm-test-draw (car pair)) (cdr pair))))
-  (dolist (bad '("{a+b}^2" "{}" "{x" "\\binom{n}" "\\sqrt" "\\sqrt[3]{x}"
+  (dolist (bad '("{a+b}^2" "{}" "{x" "\\binom{n}" "\\sqrt" "\\sqrt[3]{"
                  "\\not\\alpha" "\\not\\unknown" "\\!" "\\binom{\\bad}{k}"))
     (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-indexed-roots ()
+  (dolist (entry '(("\\sqrt[3]{x}+\\sqrt[4]y" . "∛x+∜y")
+                   ("\\sqrt[n]{x}+2\\sqrt[n]{x}" . "ⁿ√x+2√[n]x")
+                   ("\\sqrt [k+1] {x+y}z" . "√[k+1](x+y)z")
+                   ("\\sqrt[\\alpha_i]{\\beta^2}" . "√[α_{i}](β^{2})")
+                   ("\\sqrt[3]{\\sqrt[n]{x}}" . "∛(ⁿ√x)")
+                   ("\\frac{1}{\\sqrt[n]{a+b}}" . "1/ⁿ√(a+b)")))
+    (should (equal (opm-test-draw (car entry)) (cdr entry))))
+  (dolist (bad '("\\sqrt[]{x}" "\\sqrt[3]" "\\sqrt[k+1{x}" "\\sqrt[\\unknown]{x}"
+                 "\\sqrt[\\,]{x}" "\\sqrt[3]{\\thinspace}" "\\sqrt[n]{}"))
+    (should-not (opm-test-draw bad)))
+  (cl-letf (((symbol-function 'char-displayable-p) (lambda (c) (/= c ?∛))))
+    (let ((text (opm-test-draw "2\\sqrt[k+1]{a+b}z" t)))
+      (should (equal text "2 k+1√a+bz"))
+      (dotimes (i 3)
+        (should (equal (get-text-property (+ i 2) 'display text) '(raise 0.4)))
+        (should (member '(:overline t) (get-text-property (+ i 6) 'face text))))
+      (should-not (get-text-property 9 'org-pretty-math-bar text)))
+    (should (equal (opm-test-draw "\\sqrt[3]{x}" t) "3√x"))
+    (should (equal (opm-test-draw "\\sqrt{\\overline{x}}" t) "√(x)"))
+    (should (equal (opm-test-draw "\\overline{\\sqrt{x}}" t) "¯(√x)"))
+    (should (equal (opm-test-draw "\\sqrt{x^2}" t) "√(x2)"))))
+
+(ert-deftest opm-operators-delimiters-and-spacing ()
+  (dolist (name (split-string "arcsin arccos arctan cot sinh cosh tanh coth sec csc lg hom"))
+    (should (org-pretty-math--known-p name))
+    (let ((s (opm-test-draw (concat "\\" name " x"))))
+      (should (equal s (concat name " x")))
+      (should (eq (get-text-property 0 'face s) 'org-pretty-math-operator-face)))
+    (should (equal (opm-test-draw (concat "\\" name "(x)")) (concat name "(x)"))))
+  (should (equal (opm-test-draw "a\\equiv b\\pod{n}") "a≡b (n)"))
+  (should (equal (opm-test-draw "\\left\\lbrace a\\right\\rbrace\\left\\lbrack0,1\\right\\rbrack")
+                 "{a}[0,1]"))
+  (should (equal (opm-test-draw "a\\:b\\thinspace c\\medspace d\\thickspace e\\enspace f")
+                 "a b c d e f"))
+  (cl-letf (((symbol-function 'char-displayable-p) #'always))
+    (let ((text (opm-test-draw "a\\thinspace b\\medspace c\\thickspace d\\quad e" t)))
+      (should (equal text "a b c d   e"))
+      (should (< (plist-get (car (get-text-property 1 'face text)) :height)
+                 (plist-get (car (get-text-property 3 'face text)) :height)
+                 (plist-get (car (get-text-property 5 'face text)) :height)))))
+  (should (equal (opm-test-draw "\\coprod\\limits_i A_i\\not\\parallel\\bigodot\\nolimits_j B_j")
+                 "∐_{i}A_{i}∦⨀_{j}B_{j}")))
+
+(ert-deftest opm-unicode-math-alphabets ()
+  (should (equal (opm-test-draw "\\symbf{A\\alpha\\phi2}\\symbfup{\\alpha}\\symit{fh\\alpha}")
+                 "𝐀𝜶𝝓𝟐𝛂𝑓ℎ𝛼"))
+  (should (equal (opm-test-draw "\\symbb{N}\\symcal{C}\\symfrak{R}\\symsfup{A2}\\symtt{A2}")
+                 "ℕ𝒞ℜ𝖠𝟤𝙰𝟸"))
+  (let ((s (opm-test-draw "\\mathbf{A\\mathnormal{x}B}")))
+    (should (equal s "𝐀x𝐁"))
+    (should (eq (get-text-property 1 'face s) 'org-pretty-math-variable-face)))
+  (should-not (opm-test-draw "\\symbb{\\alpha}")))
+
+(ert-deftest opm-continued-fractions ()
+  (dolist (align '("" "[]" "[l]" "[r]"))
+    (let ((expr (concat "\\cfrac" align "{1}{1+\\cfrac{1}{n}}")))
+      (should (equal (opm-test-draw expr) "1/(1+(1/n))"))
+      (let ((org-pretty-math-fraction-style nil))
+        (should-not (opm-test-draw expr)))))
+  (dolist (bad '("\\cfrac[x]{1}{n}" "\\cfrac[l]{1}" "\\cfrac{}{n}"))
+    (should-not (opm-test-draw bad))))
+
+(ert-deftest opm-extra-accents-and-overarrows ()
+  (cl-mapc (lambda (name mark)
+             (should (equal (opm-test-draw (concat "\\" name "{x}")) (string ?x mark))))
+           (split-string "ddot dddot check breve acute grave mathring overrightarrow overleftarrow overleftrightarrow")
+           '(#x308 #x20DB #x30C #x306 #x301 #x300 #x30A #x20D7 #x20D6 #x20E1))
+  (let ((tree (org-pretty-math--parse "\\overrightarrow{AB}+\\overleftarrow{XYZ}+\\overleftrightarrow{A+B+C}")))
+    (should (equal (org-pretty-math--render tree) "─→ ←── ←───→\nAB+XYZ+A+B+C"))
+    (should (equal (org-pretty-math--render tree nil t) "⟶(AB)+⟵(XYZ)+⟷(A+B+C)")))
+  (should (equal (opm-test-draw "\\overrightarrow{\\mathbf{AB}}") "─→\n𝐀𝐁"))
+  (should-not (opm-test-draw "\\overrightarrow{A+\\unknown}")))
 
 (ert-deftest opm-binomials-share-text-rendering ()
   (with-temp-buffer

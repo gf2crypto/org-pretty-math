@@ -107,8 +107,22 @@ Nil preserves the source to distinguish mathscr from mathcal."
     ("symbfit" #x1D468 #x1D482)
     ("boldsymbol" #x1D468 #x1D482)
     ("mathbf" #x1D400 #x1D41A)
+    ("symbf" #x1D400 #x1D41A)
+    ("symit" #x1D434 #x1D44E "ℎ" "h")
     ("mathsf" #x1D5A0 #x1D5BA)
     ("mathtt" #x1D670 #x1D68A)))
+
+(defun org-pretty-math--styled-greek (char alphabet)
+  "Map CHAR within a Unicode Greek block, including its variant letters."
+  ;; In unicode-math's default TeX style, \symbf keeps lowercase Greek italic.
+  (let ((start (pcase alphabet
+                 ("symit" #x1D6E2)
+                 ("mathbf" #x1D6A8)
+                 ("symbf" (if (<= ?Α char ?Ω) #x1D6A8 #x1D71C))
+                 ((or "symbfit" "boldsymbol") #x1D71C))))
+    (when start
+      (when-let* ((index (cl-position char "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡϴΣΤΥΦΧΨΩ∇αβγδεζηθικλμνξοπρςστυφχψω∂ϵϑϰϕϱϖ")))
+        (+ start index)))))
 
 (defun org-pretty-math--styled (char alphabet)
   "Map CHAR to a Unicode mathematical ALPHABET, or reject it."
@@ -121,17 +135,17 @@ Nil preserves the source to distinguish mathscr from mathcal."
           ((and (eq char ?ℓ) (member alphabet '("boldsymbol" "symbfit"))) ?𝓵)
           ((and spec (<= ?A char ?Z)) (+ (nth 1 spec) (- char ?A)))
           ((and spec (<= ?a char ?z)) (+ (nth 2 spec) (- char ?a)))
-          ((and (member alphabet '("symbfit" "boldsymbol")) (<= ?α char ?ω))
-           (+ #x1D736 (- char ?α)))
-          ((and (member alphabet '("symbfit" "boldsymbol")) (<= ?Α char ?Ω))
-           (+ #x1D71C (- char ?Α)))
+          ((and (equal alphabet "symit") (<= ?0 char ?9)) char)
+          ((and (equal alphabet "mathsf") (<= ?0 char ?9))
+           (+ #x1D7E2 (- char ?0)))
           ((and (equal alphabet "mathbb") (<= ?0 char ?9))
            (+ #x1D7D8 (- char ?0)))
           ((and (equal alphabet "mathtt") (<= ?0 char ?9))
            (+ #x1D7F6 (- char ?0)))
           ;; Unicode provides bold digits, but no bold italic digit series.
-          ((and (member alphabet '("mathbf" "symbfit" "boldsymbol")) (<= ?0 char ?9))
+          ((and (member alphabet '("mathbf" "symbf" "symbfit" "boldsymbol")) (<= ?0 char ?9))
            (+ #x1D7CE (- char ?0)))
+          ((org-pretty-math--styled-greek char alphabet))
           (t (throw 'unsupported nil)))))
 
 (defun org-pretty-math--compact-term-p (nodes)
@@ -145,13 +159,16 @@ Nil preserves the source to distinguish mathscr from mathcal."
                             (string-match-p (rx string-start digit string-end) (cadr item))))
                      nodes))))
 
+(defun org-pretty-math--require-visible (text)
+  "Reject an argument consisting only of spacing commands."
+  (when (cl-every (lambda (c) (eq (get-char-code-property c 'general-category) 'Zs)) text)
+    (throw 'unsupported nil)))
+
 (defun org-pretty-math--fraction-atomic-p (nodes text)
   "Can TEXT for NODES stand beside a slash without extra parentheses?
 Check visible delimiters after macro expansion.  In particular, the
 first and last parentheses in (a+b)(c+d) do not enclose the product."
-  ;; A spacing command such as \, is not a visible denominator.
-  (when (cl-every (lambda (c) (eq (get-char-code-property c 'general-category) 'Zs)) text)
-    (throw 'unsupported nil))
+  (org-pretty-math--require-visible text)
   (let (stack end)
     (dotimes (i (length text))
       (let ((c (aref text i)))
@@ -181,7 +198,8 @@ first and last parentheses in (a+b)(c+d) do not enclose the product."
 (defconst org-pretty-math--spaced-relations
   '("=" "∈" "∉" "→" "≤" "≥" "≠" "<" ">" "≈" "≡" "⪯" "⪰" "≳" "≲" "≪̸" "≫̸" "≝"
     "∼" "≅" "≃" "⋍" "≍" "∝" "≐" "≜" "⋘" "⋙" "⊋" "⊏" "⊐" "⊑" "⊒" "⊧" "⊢"
-    "↔" "⟷" "⟺" "⟹" "⟸" "⇝" "↪" "↩" "↠" "↞" "↕" "⇑" "⇓" "⇕" "↗" "↘" "↖" "↙")
+    "↔" "⟷" "⟺" "⟹" "⟸" "⇝" "↪" "↩" "↠" "↞" "↕" "⇑" "⇓" "⇕" "↗" "↘" "↖" "↙"
+    "∥" "∦" "≶" "≷" "⋚" "⋛" "≻" "≽" "⊸" "⇜" "⇌" "⇋" "⌣" "⌢" "∴" "∵")
   "Relations spaced according to `org-pretty-math-relation-space'.")
 
 (defun org-pretty-math--column-layout (rows measure gap &optional style)
@@ -575,7 +593,50 @@ Measure single cells first, then widen spans that need more room."
     ((or "hat" "widehat") "ˆ")
     ((or "tilde" "widetilde") "˜")
     ("dot" "˙")
-    ("vec" "⟶")))
+    ("ddot" "¨") ("dddot" "⋯") ("check" "ˇ") ("breve" "˘")
+    ("acute" "´") ("grave" "`") ("mathring" "˚")
+    ((or "vec" "overrightarrow") "⟶")
+    ("overleftarrow" "⟵")
+    ("overleftrightarrow" "⟷")))
+
+(defun org-pretty-math--accent-line (name width scale measure)
+  "Center a mark or extend an arrow over a base of measured WIDTH."
+  (when-let* ((label (org-pretty-math--accent-label name)))
+    (let ((face (list (list :height (float scale)) 'org-pretty-math-symbol-face)))
+      (if (not (string-suffix-p "arrow" name))
+          (propertize label 'face face)
+        (push 'fixed-pitch (cdr face))
+        (let* ((left (if (equal label "⟶") "" "←"))
+               (right (if (equal label "⟵") "" "→"))
+               (heads (funcall measure (propertize (concat left right) 'face face)))
+               (unit (max 1 (funcall measure (propertize "─" 'face face))))
+               (count (/ (- width heads) unit)))
+          (propertize (if (> count 0) (concat left (make-string count ?─) right) label)
+                      'face face))))))
+
+(defun org-pretty-math--compose-accent (inner mark graphical)
+  "Keep MARK centered on the glyph in INNER even across a font change."
+  (let ((result (concat inner (string mark)))
+        (standalone (pcase mark (#x20DB ?⋯) (#x20D7 ?→) (#x20D6 ?←) (#x20E1 ?↔))))
+    (set-text-properties 1 2 (text-properties-at 0 inner) result)
+    (when (and graphical standalone (char-displayable-p standalone))
+      (compose-string result 0 2 (vector (aref inner 0) '(tc . bc) standalone)))
+    result))
+
+(defun org-pretty-math--overline (text)
+  "Mark the extent of the bar so an outer radical cannot obscure it."
+  (add-face-text-property 0 (length text) '(:overline t) nil text)
+  (put-text-property 0 (length text) 'org-pretty-math-bar t text)
+  text)
+
+(defun org-pretty-math--space-width (text)
+  "Approximate a run of identical math spaces in ordinary space widths."
+  ;; A display string cannot itself reliably replace a space with a stretch.
+  (when-let* ((char (and (> (length text) 0) (aref text 0)))
+              (width (cdr (assq char '((?  . 0.6) (?  . 0.8) (?  . 1.0)
+                                        (?  . 1.5) (?  . 3.0))))))
+    (when (cl-every (lambda (c) (= c char)) text)
+      (* width (length text)))))
 
 (defun org-pretty-math--grid-layout (model measure unit)
   "Lay out MODEL using MEASURE in character columns or pixels of size UNIT."
@@ -614,8 +675,8 @@ Measure single cells first, then widen spans that need more room."
                                         (mark (if (member name '("underbrace" "overbrace"))
                                                   (org-pretty-math--brace-line
                                                    (car box) above factor measure)
-                                                (when-let* ((s (org-pretty-math--accent-label name)))
-                                                  (propertize s 'face 'org-pretty-math-symbol-face)))))
+                                                (org-pretty-math--accent-line
+                                                 name (car box) factor measure))))
                              (org-pretty-math--decorate-box
                               box (delq nil (if above (list label mark) (list mark label)))
                               above measure)))
@@ -684,7 +745,7 @@ Measure single cells first, then widen spans that need more room."
     ;; Rules and arrows are generated during layout, after the leaf glyph checks.
     (when (and (or graphical (not noninteractive))
                (cl-some (lambda (c) (and (or (<= #x2500 c #x257F) (<= #x239b c #x23ad)
-                                              (memq c '(?→ ?← ?ˆ ?˜ ?⟶)))
+                                              (memq c '(?→ ?← ?ˆ ?˜ ?⟶ ?⟵ ?⟷ ?˙ ?¨ ?⋯ ?ˇ ?˘ ?´ ?˚)))
                                          (not (char-displayable-p c)))) text))
       (throw 'unsupported nil))
     (when graphical (put-text-property 0 1 'org-pretty-math-grid model text))
@@ -703,6 +764,30 @@ Use compact matrices and labelled arrows when INLINE."
            (let ((text (draw nodes depth offset nil (and (length= nodes 1) (eq (caar nodes) 'fraction)))))
              (if (org-pretty-math--fraction-atomic-p nodes text) text
                (wrap text depth offset))))
+         (radical (degree depth offset previous)
+           (let ((glyph (pcase degree
+                          ('((literal "3")) "∛")
+                          ('((literal "4")) "∜")
+                          ('((variable "n"))
+                           (when (and (not graphical)
+                                      (org-pretty-math--fraction-boundary-p previous t))
+                             "ⁿ√")))))
+             (cond
+              ((and glyph (or (and noninteractive (not graphical))
+                              (cl-every #'char-displayable-p glyph)))
+               (draw (list (list 'symbol glyph)) depth offset nil))
+              ((null degree) (draw '((symbol "√")) depth offset nil))
+              (t
+               (let ((index (if graphical (draw (list (list 'script ?^ degree)) depth offset nil)
+                              (draw degree depth offset nil t))))
+                 (org-pretty-math--require-visible index)
+                 (if graphical
+                     ;; Separate the raised degree from a preceding coefficient.
+                     (concat (unless (org-pretty-math--fraction-boundary-p previous t)
+                               (draw '((literal " ")) depth offset nil))
+                             index (draw '((symbol "√")) depth offset nil))
+                   (concat (draw '((symbol "√") (literal "[")) depth offset nil)
+                           index (draw '((literal "]")) depth offset nil))))))))
          (draw (nodes depth offset alphabet &optional independent)
            (let ((tail (cons nil nodes))
                  (size (max org-pretty-math-script-minimum
@@ -793,8 +878,20 @@ Use compact matrices and labelled arrows when INLINE."
                                      depth offset alphabet)
                                gap)))
                     ('root
-                     (draw (append '((symbol "√") (literal "(")) children
-                                   '((literal ")"))) depth offset alphabet))
+                     (let* ((degree (nth 3 node))
+                            (sign (radical degree depth offset previous))
+                            (base (draw children depth offset alphabet t)))
+                       (org-pretty-math--require-visible base)
+                       (concat sign
+                               (cond
+                                ;; A second overline would hide an inner bar.
+                                ;; Scripts also break a line across the radicand.
+                                ((and graphical (not (text-property-not-all 0 (length base) 'display nil base))
+                                      (not (text-property-not-all 0 (length base) 'org-pretty-math-bar nil base)))
+                                 (org-pretty-math--overline base))
+                                ((and degree (not graphical) (length= base 1)
+                                      (string-match-p (rx alnum) base)) base)
+                                (t (wrap base depth offset))))))
                     ('fraction
                      (unless (and org-pretty-math-fraction-style (null alphabet))
                        (throw 'unsupported nil))
@@ -836,17 +933,17 @@ Use compact matrices and labelled arrows when INLINE."
                      (let ((inner (draw children depth offset alphabet))
                            (mark (cdr (assoc value org-pretty-math--accents))))
                        (cond
-                        ((and graphical (or (member value '("overline" "underline"))
-                                            (and (equal value "bar") (> (length inner) 1))))
-                         (add-face-text-property
-                          0 (length inner) (if (equal value "underline")
-                                               '(:underline t) '(:overline t)) nil inner)
+                        ((and graphical (equal value "underline"))
+                         (add-face-text-property 0 (length inner) '(:underline t) nil inner)
                          inner)
+                        ((and graphical (or (equal value "overline")
+                                            (and (equal value "bar") (> (length inner) 1))))
+                         (if (text-property-not-all 0 (length inner) 'org-pretty-math-bar nil inner)
+                             (concat (draw '((symbol "¯")) depth offset nil) (wrap inner depth offset))
+                           (org-pretty-math--overline inner)))
                         ((and (= (length inner) 1)
                               (or (and noninteractive (not graphical)) (char-displayable-p mark)))
-                         (let ((result (concat inner (string mark))))
-                           (set-text-properties 1 2 (text-properties-at 0 inner) result)
-                           result))
+                         (org-pretty-math--compose-accent inner mark graphical))
                         (t (concat (draw (list (list 'symbol
                                                      (or (org-pretty-math--accent-label value)
                                                          (if (equal value "underline") "_" "¯"))))
@@ -854,6 +951,7 @@ Use compact matrices and labelled arrows when INLINE."
                                    (wrap inner depth offset))))))
                     ('alphabet
                      (cond
+                      ((equal value "mathnormal") (draw children depth offset nil))
                       ((and (member alphabet '("boldsymbol" "symbfit" "mathbf"))
                             (member value '("mathrm" "symup" "mathsf" "mathtt")))
                        (let ((s (draw children depth offset value)))
@@ -883,14 +981,14 @@ Use compact matrices and labelled arrows when INLINE."
                     (_
                      (let* ((roman (member alphabet '("mathrm" "symup")))
                             (italic (equal alphabet "mathit"))
-                            (text (if (and alphabet (not roman) (not italic))
-                                      (concat (mapcar (lambda (c)
-                                                        (org-pretty-math--styled c alphabet))
-                                                      value))
-                                    ;; Some themes underline Unicode em spaces.
-                                    (if (and graphical (eq kind 'symbol) (eq (aref value 0) ? ))
-                                        (make-string (* 3 (length value)) ?\s)
-                                      (copy-sequence value))))
+                            ;; Avoid highlighting by nobreak-char-display in formulas.
+                            (gap (and graphical (org-pretty-math--space-width value)))
+                            (text (cond (gap (make-string (ceiling gap) ?\s))
+                                        ((and alphabet (not roman) (not italic))
+                                         (concat (mapcar (lambda (c)
+                                                           (org-pretty-math--styled c alphabet))
+                                                         value)))
+                                        (t (copy-sequence value))))
                             (face (cond ((and alphabet (not roman) (not italic))
                                          'org-pretty-math-symbol-face)
                                         ((string-match-p "^[0-9]$" text)
@@ -908,7 +1006,8 @@ Use compact matrices and labelled arrows when INLINE."
                          (setq text (concat org-pretty-math-relation-space text
                                             org-pretty-math-relation-space)))
                        (when graphical
-                         (setq face (list (list :height (float (* size org-pretty-math-scale)))
+                         (setq face (list (list :height (float (* size org-pretty-math-scale
+                                                                  (if gap (/ gap (length text)) 1))))
                                           face))
                          (when (> depth 0)
                            (push 'org-pretty-math-script-face (cdr face))

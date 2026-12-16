@@ -47,6 +47,26 @@
     (should-not (opm-test-images))
     (should-not (opm-test-overlays))))
 
+(ert-deftest opm-hybrid-native-notation-and-unknown-degree ()
+  (opm-test-preview-buffer
+    (erase-buffer)
+    (insert "A \\(\\sqrt[n]{\\symbb{F}}\\) B \\(\\sqrt[\\unknown]{x}\\).\n\n"
+            "\\[\\arcsin x\\parallel\\ddot{x}\\quad\\cfrac{1}{1+\\cfrac{1}{n}}\\]\n\n"
+            "\\[\\overrightarrow{AB}\\equiv\\overleftarrow{CD}\\pod{n}\\]\n\n")
+    (let ((source (buffer-string))
+          (org-export-use-babel nil)
+          (before (org-export-as 'latex nil nil t)))
+      (dolist (mode '(pretty hybrid pretty))
+        (org-pretty-math-set-display mode)
+        (org-pretty-math--fontify 1 (point-max))
+        (should (= (length (opm-test-overlays)) 3))
+        (should (= (length (opm-test-images)) (if (eq mode 'hybrid) 1 0)))
+        (when-let* ((image (car (opm-test-images))))
+          (should (equal (buffer-substring-no-properties (overlay-start image) (overlay-end image))
+                         "\\(\\sqrt[\\unknown]{x}\\)")))
+        (should (equal (buffer-string) source))
+        (should (equal (org-export-as 'latex nil nil t) before))))))
+
 (ert-deftest opm-hybrid-edit-and-invalidate ()
   (opm-test-preview-buffer
     (org-pretty-math-set-display 'hybrid)

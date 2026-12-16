@@ -44,11 +44,23 @@
     ("nearrow" . "↗") ("searrow" . "↘") ("nwarrow" . "↖") ("swarrow" . "↙")
     ("iint" . "∬") ("iiint" . "∭") ("iiiint" . "⨌")
     ("oint" . "∮") ("oiint" . "∯") ("oiiint" . "∰")
+    ("nparallel" . "∦") ("gtrless" . "≷") ("gtreqless" . "⋛")
+    ("triangle" . "△") ("bigtriangleup" . "△") ("bigtriangledown" . "▽")
+    ("triangleleft" . "◁") ("triangleright" . "▷")
+    ("multimap" . "⊸") ("leadsto" . "⇝") ("leftsquigarrow" . "⇜")
+    ("rightleftharpoons" . "⇌") ("leftrightharpoons" . "⇋")
+    ("bigvee" . "⋁") ("coprod" . "∐") ("bigodot" . "⨀")
+    ("circledast" . "⊛") ("circledcirc" . "⊚") ("complement" . "∁")
+    ("backslash" . "\\") ("dagger" . "†") ("ddagger" . "‡") ("bigstar" . "★")
+    ("beth" . "ℶ") ("daleth" . "ℸ") ("varrho" . "ϱ")
+    ("heartsuit" . "♡") ("diamondsuit" . "♢")
     ("Box" . "□") ("square" . "□") ("hslash" . "ℏ") ("Re" . "ℜ") ("Im" . "ℑ")
     ("ldots" . "…") ("cdots" . "⋯") ("dots" . "…") ("circ" . "∘") ("ast" . "∗")
     ("langle" . "⟨") ("rangle" . "⟩") ("lvert" . "|") ("rvert" . "|")
     ("vert" . "|") ("Vert" . "‖") ("|" . "‖") ("{" . "{") ("}" . "}")
-    (" " . " ") ("," . " ") (";" . " ") ("quad" . " ") ("qquad" . "  ")))
+    ("lbrace" . "{") ("rbrace" . "}") ("lbrack" . "[") ("rbrack" . "]")
+    (" " . " ") ("," . " ") (":" . " ") (";" . " ") ("quad" . " ") ("qquad" . "  ")
+    ("thinspace" . " ") ("medspace" . " ") ("thickspace" . " ") ("enspace" . " ")))
 
 (defconst org-pretty-math--entities
   (split-string
@@ -57,14 +69,17 @@
     Upsilon Phi Psi Omega infty in notin le ge neq equiv approx sim cdot
     oplus otimes cap cup subset supset emptyset forall exists pm partial nabla
     sum prod int rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow star
-    cong propto triangleq lll ggg neg land lor nexists Uparrow Downarrow hbar aleph"))
+    cong propto triangleq lll ggg neg land lor nexists Uparrow Downarrow hbar aleph
+    parallel lessgtr lesseqgtr succ succcurlyeq angle smile frown therefore because
+    imath jmath prime varpi varsigma gimel mho checkmark clubsuit spadesuit"))
 
 (defconst org-pretty-math--large-operators
-  '("∑" "∏" "∫" "∬" "∭" "⨌" "∮" "∯" "∰" "⋃" "⋂" "⋀" "⨁" "⨂" "⨆" "⨅" "⨄")
+  '("∑" "∏" "∐" "∫" "∬" "∭" "⨌" "∮" "∯" "∰" "⋃" "⋂" "⋀" "⋁" "⨀" "⨁" "⨂" "⨆" "⨅" "⨄")
   "Symbols that accept explicit limits or nolimits.")
 
 (defconst org-pretty-math--operators
-  (split-string "sin cos tan log ln exp lim sup inf max min dim gcd det ker deg arg mod bmod Pr"))
+  (split-string "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth
+                 log lg ln exp lim sup inf max min dim gcd det ker hom deg arg mod bmod Pr"))
 
 (defconst org-pretty-math--delimiter-sizes
   '(("left" "middle" "right") ("bigl" "bigm" "bigr")
@@ -75,7 +90,10 @@
 (defconst org-pretty-math--accents
   '(("vec" . #x20D7) ("hat" . #x302) ("widehat" . #x302) ("bar" . #x304)
     ("tilde" . #x303) ("widetilde" . #x303) ("dot" . #x307) ("overline" . #x305)
-    ("underline" . #x332)))
+    ("ddot" . #x308) ("dddot" . #x20DB) ("check" . #x30C) ("breve" . #x306)
+    ("acute" . #x301) ("grave" . #x300) ("mathring" . #x30A)
+    ("overrightarrow" . #x20D7) ("overleftarrow" . #x20D6)
+    ("overleftrightarrow" . #x20E1) ("underline" . #x332)))
 
 (defun org-pretty-math--base-symbol (name)
   (or (cdr (assoc name org-pretty-math--symbols))
@@ -83,6 +101,13 @@
         (let ((entity (org-entity-get name)))
           (when (and (nth 2 entity) (= 1 (length (nth 6 entity))))
             (nth 6 entity))))))
+
+(defun org-pretty-math--wide-accent-p (base)
+  "Whether an accent spans more than one glyph, even through a font command."
+  (while (and (length= base 1) (memq (caar base) '(alphabet group style)))
+    (setq base (nth 2 (car base))))
+  (not (and (length= base 1) (memq (caar base) '(literal symbol variable operator))
+            (length= (cadar base) 1))))
 
 (defun org-pretty-math--symbol (name)
   (or (org-pretty-math--base-symbol name)
@@ -94,18 +119,23 @@
 
 (defconst org-pretty-math--fonts
   '("mathbb" "mathcal" "mathscr" "mathfrak" "mathrm" "mathbf" "mathit" "mathsf"
-    "mathtt" "boldsymbol" "symbfit" "symup"))
+    "mathtt" "boldsymbol" "symbfit" "symup" "symbf" "symit" "mathnormal"))
+
+(defconst org-pretty-math--font-aliases
+  '(("symbb" . "mathbb") ("symcal" . "mathcal") ("symfrak" . "mathfrak")
+    ("symsfup" . "mathsf") ("symtt" . "mathtt") ("symbfup" . "mathbf")))
 
 (defun org-pretty-math--known-p (name)
   (or (org-pretty-math--lookup name)
       (org-pretty-math--symbol name)
       (member name org-pretty-math--operators)
       (member name org-pretty-math--fonts)
+      (assoc name org-pretty-math--font-aliases)
       (assoc name org-pretty-math--accents)
       (cl-some (lambda (sizes) (member name sizes)) org-pretty-math--delimiter-sizes)
       (member name '("operatorname" "text" "sample" "binom" "tbinom" "dbinom" "sqrt"
-                     "frac" "tfrac" "dfrac" "sfrac" "begin" "end" "\\" "hline" "cline" "multicolumn"
-                     "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod" "alert" "ensuremath"
+                     "frac" "tfrac" "dfrac" "sfrac" "cfrac" "begin" "end" "\\" "hline" "cline" "multicolumn"
+                     "mathpunct" "mathord" "mathbin" "stackrel" "rm" "pmod" "pod" "alert" "ensuremath"
                      "limits" "nolimits" "liminf" "limsup" "xrightarrow" "xleftarrow"
                      "big" "Big" "bigg" "Bigg" "not" "!"
                      "qed" "qedhere" "label" "pmb" "mathop" "boxed" "hskip" "hspace"
@@ -788,9 +818,10 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                 ((member name '("mod" "bmod")) (list 'operator " mod"))
                 ((member name '("liminf" "limsup"))
                  (list 'operator (concat "lim " (substring name 3))))
-                ((equal name "pmod")
+                ((member name '("pmod" "pod"))
                  (list 'group name
-                       (append '((operator " (mod ")) (argument (1+ depth))
+                       (append (if (equal name "pod") '((literal " (")) '((operator " (mod ")))
+                               (argument (1+ depth))
                                '((literal ")")))))
                 ((member name '("mathpunct" "mathord" "mathbin"))
                  (let ((arg (argument (1+ depth))))
@@ -827,14 +858,20 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                    (space)
                    (when (eq (peek) ?\[) (fail))
                    (list 'fraction name upper (argument (1+ depth)))))
-                ((member name '("frac" "tfrac" "dfrac" "binom" "tbinom" "dbinom"))
+                ((member name '("frac" "tfrac" "dfrac" "cfrac" "binom" "tbinom" "dbinom"))
+                 ;; Numerator alignment has no effect in a linear fraction.
+                 (when (equal name "cfrac")
+                   (space)
+                   (when (eq (peek) ?\[)
+                     (unless (or (at "[l]") (at "[r]") (at "[]")) (fail))
+                     (cl-incf i (if (at "[]") 2 3))))
                  (list (if (string-suffix-p "frac" name) 'fraction 'binomial)
                        name (argument (1+ depth)) (argument (1+ depth))))
                 ((equal name "sqrt")
                  (space)
-                 ;; An optional degree cannot be treated as the radicand.
-                 (when (eq (peek) ?\[) (fail))
-                 (list 'root name (argument (1+ depth))))
+                 (let ((degree (when (eq (peek) ?\[)
+                                 (take) (sequence-of (1+ depth) ?\]))))
+                   (list 'root name (argument (1+ depth)) degree)))
                 ((member name '("big" "Big" "bigg" "Bigg"))
                  (space)
                  (let ((node (atom-at (1+ depth))))
@@ -846,14 +883,15 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (space)
                  (let* ((rel (atom-at (1+ depth)))
                         (neg (cdr (assoc (cadr rel) '(("∈" . "∉") ("∋" . "∌")
-                                        ("=" . "≠") ("<" . "≮") (">" . "≯") ("∣" . "∤") ("⊆" . "⊈")
+                                        ("=" . "≠") ("<" . "≮") (">" . "≯") ("∣" . "∤") ("∥" . "∦") ("⊆" . "⊈")
                                         ("≪" . "≪̸") ("≫" . "≫̸")
                                         ("⊂" . "⊄") ("≡" . "≢") ("∼" . "≁"))))))
                    (unless (and neg (memq (car rel) '(literal symbol))) (fail))
                    (list 'symbol neg)))
                 ((assoc name org-pretty-math--accents)
                  (let ((base (argument (1+ depth))))
-                   (if (and (cdr base) (not (member name '("overline" "underline" "bar"))))
+                   (if (and (not (member name '("overline" "underline" "bar")))
+                            (org-pretty-math--wide-accent-p base))
                        (progn (unless stack (setq has-grid t))
                               (list 'annotation name base nil))
                      (list 'accent name base))))
@@ -863,8 +901,10 @@ STACK bounds recursive expansion.  PARAMETERS holds parsed arguments."
                  (let ((delimiter (atom-at (1+ depth))))
                    (unless (memq (car delimiter) '(literal symbol)) (fail))
                    (list 'delimiter (cadr delimiter) name)))
-                ((member name org-pretty-math--fonts)
-                 (list 'alphabet name (argument (1+ depth))))
+                ((or (member name org-pretty-math--fonts)
+                     (assoc name org-pretty-math--font-aliases))
+                 (list 'alphabet (or (cdr (assoc name org-pretty-math--font-aliases)) name)
+                       (argument (1+ depth))))
                 ((and (equal name "mbox")
                       (eql i (string-match (rx (* blank) "{" (* blank)
                                                 (? "\\" (group (or "small" "scriptsize" "footnotesize")))
